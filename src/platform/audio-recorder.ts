@@ -5,6 +5,14 @@
  * hygiene). Native modules are required lazily so a stale native binary
  * (missing ExpoAudio after a JS-only upgrade) cannot redbox the whole app
  * at ChatInput import time — cloud STT simply reports unavailable.
+ *
+ * Every server STT provider accepts 16 kHz mono 16-bit PCM WAV — the same
+ * format the Octop web dashboard converts its recordings to. Tencent ASR
+ * runs a `16k_*` engine and Xiaomi MiMo takes only WAV or MP3, so the
+ * compressed AAC/M4A that `AudioRecorder` produces is rejected by both.
+ * expo-audio's `AudioStream` captures raw PCM on Android (AudioRecord) and
+ * iOS (AVAudioEngine, resampled to the requested rate) and writes it into a
+ * WAV container natively, so no transcoding happens in JS.
  */
 
 export interface RecordedAudio {
@@ -25,9 +33,19 @@ export interface AudioRecorderHandle {
   cancel: () => Promise<void>;
 }
 
+export type AudioRecorderErrorCode =
+  /** ExpoAudio (or its PCM stream) is not linked in this binary. */
+  | 'unavailable'
+  /** The user denied microphone access. */
+  | 'mic_denied'
+  /** Permission is granted but the microphone could not start (busy, no input). */
+  | 'start_failed'
+  /** `cancel()` ran while `start()` was still in flight. */
+  | 'cancelled';
+
 export class AudioRecorderError extends Error {
   constructor(
-    readonly code: 'unavailable' | 'mic_denied',
+    readonly code: AudioRecorderErrorCode,
     message: string,
   ) {
     super(message);
@@ -35,14 +53,20 @@ export class AudioRecorderError extends Error {
   }
 }
 
+/** Upload format shared with the web dashboard: 16 kHz, mono, 16-bit PCM WAV. */
+export const STT_SAMPLE_RATE = 16_000;
+export const STT_MIME_TYPE = 'audio/wav';
+export const STT_FILENAME = 'recording.wav';
+/** A WAV file with nothing after its 44-byte header holds no audio. */
+const WAV_HEADER_BYTES = 44;
+
 type ExpoAudioModule = typeof import('expo-audio');
 type ExpoAudioNativeModule = typeof import('expo-audio/build/AudioModule').default;
-type AudioRecorderInstance = import('expo-audio').AudioRecorder;
+type AudioStreamInstance = InstanceType<ExpoAudioNativeModule['AudioStream']>;
 
 interface LoadedAudio {
   audio: ExpoAudioModule;
   native: ExpoAudioNativeModule;
-  voicePreset: Record<string, unknown>;
 }
 
 let cached: LoadedAudio | null | undefined;
@@ -57,15 +81,8 @@ function loadAudio(): LoadedAudio | null {
     const audio = require('expo-audio') as ExpoAudioModule;
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const native = require('expo-audio/build/AudioModule').default as ExpoAudioNativeModule;
-    cached = {
-      audio,
-      native,
-      voicePreset: {
-        ...audio.RecordingPresets.HIGH_QUALITY,
-        numberOfChannels: 1,
-        bitRate: 64_000,
-      },
-    };
+    // `typeof` guards a binary whose ExpoAudio predates the PCM stream class.
+    cached = typeof native.AudioStream === 'function' ? { audio, native } : null;
     return cached;
   } catch {
     cached = null;
@@ -78,26 +95,25 @@ export function isAudioRecorderAvailable(): boolean {
   return loadAudio() !== null;
 }
 
-function extensionOf(uri: string): string {
-  const match = /\.([a-z0-9]+)(?:\?|$)/i.exec(uri);
-  return match?.[1]?.toLowerCase() ?? 'm4a';
+/**
+ * Android reports stream files as `file:/data/…` (java.net.URL); expo-file-system
+ * and fetch expect the `file:///…` form iOS already returns.
+ */
+export function normalizeFileUri(uri: string): string {
+  return uri.replace(/^file:\/(?!\/)/, 'file:///');
 }
 
-function mimeForExtension(ext: string): string {
-  switch (ext) {
-    case 'm4a':
-    case 'mp4':
-    case 'aac':
-      return 'audio/mp4';
-    case '3gp':
-      return 'audio/3gpp';
-    case 'wav':
-      return 'audio/wav';
-    case 'webm':
-      return 'audio/webm';
-    default:
-      return 'audio/mp4';
+function release(stream: AudioStreamInstance): void {
+  try {
+    stream.stop();
+  } catch {
+    // Already stopped.
   }
+  stream.release();
+}
+
+function describe(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
 }
 
 /**
@@ -105,73 +121,67 @@ function mimeForExtension(ext: string): string {
  * composer can start/stop without mounting a dedicated recorder component.
  */
 export function createAudioRecorder(): AudioRecorderHandle {
-  let recorder: AudioRecorderInstance | null = null;
+  let stream: AudioStreamInstance | null = null;
+  let cancelled = false;
 
   return {
     start: async () => {
       const loaded = loadAudio();
       if (!loaded) {
-        throw new AudioRecorderError('unavailable', 'ExpoAudio native module is not linked');
+        throw new AudioRecorderError('unavailable', 'ExpoAudio PCM stream is not linked');
       }
-      const { audio, native, voicePreset } = loaded;
-      const permission = await audio.requestRecordingPermissionsAsync();
+      const permission = await loaded.audio.requestRecordingPermissionsAsync();
+      if (cancelled) {
+        throw new AudioRecorderError('cancelled', 'recording cancelled before it started');
+      }
       if (!permission.granted) {
         throw new AudioRecorderError('mic_denied', 'microphone permission denied');
       }
 
-      await audio.setAudioModeAsync({
-        allowsRecording: true,
-        playsInSilentMode: true,
+      const next = new loaded.native.AudioStream({
+        sampleRate: STT_SAMPLE_RATE,
+        channels: 1,
+        encoding: 'int16',
       });
-
-      const next = new native.AudioRecorder(voicePreset);
       try {
-        await next.prepareToRecordAsync();
-        next.record();
-        recorder = next;
+        await next.start();
+        await next.startFileRecordingAsync({ format: 'wav' });
       } catch (cause) {
-        (next as { release?: () => void }).release?.();
-        await audio.setAudioModeAsync({ allowsRecording: false }).catch(() => undefined);
-        throw cause;
+        release(next);
+        throw new AudioRecorderError('start_failed', describe(cause));
       }
+      if (cancelled) {
+        release(next);
+        throw new AudioRecorderError('cancelled', 'recording cancelled before it started');
+      }
+      stream = next;
     },
 
     stop: async () => {
-      const loaded = loadAudio();
-      const current = recorder;
-      recorder = null;
+      const current = stream;
+      stream = null;
       if (!current) {
         return null;
       }
-      await current.stop();
-      const uri = current.uri;
-      (current as { release?: () => void }).release?.();
-      await loaded?.audio.setAudioModeAsync({ allowsRecording: false }).catch(() => undefined);
-      if (!uri) {
-        return null;
+      try {
+        const file = await current.stopFileRecordingAsync();
+        if (!file.uri || file.size <= WAV_HEADER_BYTES) {
+          return null;
+        }
+        return { uri: normalizeFileUri(file.uri), mimeType: STT_MIME_TYPE, filename: STT_FILENAME };
+      } finally {
+        release(current);
       }
-      const ext = extensionOf(uri);
-      return {
-        uri,
-        mimeType: mimeForExtension(ext),
-        filename: `recording.${ext}`,
-      };
     },
 
     cancel: async () => {
-      const loaded = loadAudio();
-      const current = recorder;
-      recorder = null;
-      if (!current) {
-        return;
+      cancelled = true;
+      const current = stream;
+      stream = null;
+      if (current) {
+        await current.stopFileRecordingAsync().catch(() => undefined);
+        release(current);
       }
-      try {
-        await current.stop();
-      } catch {
-        // ignore
-      }
-      (current as { release?: () => void }).release?.();
-      await loaded?.audio.setAudioModeAsync({ allowsRecording: false }).catch(() => undefined);
     },
   };
 }
