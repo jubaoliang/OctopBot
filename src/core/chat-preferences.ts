@@ -80,3 +80,49 @@ export function parseChatPreferences(raw: string | null | undefined): ChatPrefer
 export function serializeChatPreferences(preferences: ChatPreferences): string {
   return JSON.stringify(preferences);
 }
+
+/** What a preferences change produces: the values to show, and to store. */
+export interface ChatPreferencesChange {
+  value: ChatPreferences;
+  /** Set when these values should be written to storage; null otherwise. */
+  persist: ChatPreferences | null;
+}
+
+export interface ChatPreferencesState {
+  /** The stored read finished: `raw` is what it returned, null on failure. */
+  load: (raw: string | null | undefined) => ChatPreferencesChange;
+  /** The user changed something. */
+  update: (patch: Partial<ChatPreferences>) => ChatPreferencesChange;
+}
+
+/**
+ * Preferences as the provider sees them across the stored read. Changes made
+ * before the read finishes are queued and laid over the stored values when
+ * they arrive, so a quick toggle on launch neither is lost nor resets the
+ * other saved settings to defaults; nothing is written until then.
+ */
+export function createChatPreferencesState(): ChatPreferencesState {
+  let current = DEFAULT_CHAT_PREFERENCES;
+  // Changes waiting for the stored values; null once they have arrived.
+  let pending: Partial<ChatPreferences> | null = {};
+
+  return {
+    load: raw => {
+      if (pending === null) {
+        return { value: current, persist: null };
+      }
+      const queued = pending;
+      pending = null;
+      current = { ...parseChatPreferences(raw), ...queued };
+      return { value: current, persist: Object.keys(queued).length > 0 ? current : null };
+    },
+    update: patch => {
+      current = { ...current, ...patch };
+      if (pending !== null) {
+        pending = { ...pending, ...patch };
+        return { value: current, persist: null };
+      }
+      return { value: current, persist: current };
+    },
+  };
+}
