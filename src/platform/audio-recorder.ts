@@ -103,13 +103,19 @@ export function normalizeFileUri(uri: string): string {
   return uri.replace(/^file:\/(?!\/)/, 'file:///');
 }
 
-function release(stream: AudioStreamInstance): void {
+/**
+ * Stops and frees the stream, then hands the audio session back. On iOS the
+ * stream switches the session to the record category and leaves it there;
+ * resetting the mode lets playback (and audio from other apps) resume.
+ */
+async function release(stream: AudioStreamInstance, audio: ExpoAudioModule): Promise<void> {
   try {
     stream.stop();
   } catch {
     // Already stopped.
   }
   stream.release();
+  await audio.setAudioModeAsync({ allowsRecording: false }).catch(() => undefined);
 }
 
 function describe(cause: unknown): string {
@@ -147,11 +153,11 @@ export function createAudioRecorder(): AudioRecorderHandle {
         await next.start();
         await next.startFileRecordingAsync({ format: 'wav' });
       } catch (cause) {
-        release(next);
+        await release(next, loaded.audio);
         throw new AudioRecorderError('start_failed', describe(cause));
       }
       if (cancelled) {
-        release(next);
+        await release(next, loaded.audio);
         throw new AudioRecorderError('cancelled', 'recording cancelled before it started');
       }
       stream = next;
@@ -170,7 +176,10 @@ export function createAudioRecorder(): AudioRecorderHandle {
         }
         return { uri: normalizeFileUri(file.uri), mimeType: STT_MIME_TYPE, filename: STT_FILENAME };
       } finally {
-        release(current);
+        const loaded = loadAudio();
+        if (loaded) {
+          await release(current, loaded.audio);
+        }
       }
     },
 
@@ -180,7 +189,10 @@ export function createAudioRecorder(): AudioRecorderHandle {
       stream = null;
       if (current) {
         await current.stopFileRecordingAsync().catch(() => undefined);
-        release(current);
+        const loaded = loadAudio();
+        if (loaded) {
+          await release(current, loaded.audio);
+        }
       }
     },
   };

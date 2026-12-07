@@ -1,4 +1,4 @@
-import { requestRecordingPermissionsAsync } from 'expo-audio';
+import { requestRecordingPermissionsAsync, setAudioModeAsync } from 'expo-audio';
 import AudioModule from 'expo-audio/build/AudioModule';
 import type { PermissionResponse } from 'expo-audio';
 
@@ -10,13 +10,17 @@ import {
   normalizeFileUri,
 } from '../audio-recorder';
 
-jest.mock('expo-audio', () => ({ requestRecordingPermissionsAsync: jest.fn() }));
+jest.mock('expo-audio', () => ({
+  requestRecordingPermissionsAsync: jest.fn(),
+  setAudioModeAsync: jest.fn(() => Promise.resolve()),
+}));
 jest.mock('expo-audio/build/AudioModule', () => ({
   __esModule: true,
   default: { AudioStream: jest.fn() },
 }));
 
 const permission = jest.mocked(requestRecordingPermissionsAsync);
+const audioMode = jest.mocked(setAudioModeAsync);
 const AudioStream = jest.mocked(AudioModule.AudioStream);
 
 function fakeStream(file = { uri: 'file:/data/cache/AudioStream/stream-1.wav', size: 32_044 }) {
@@ -63,6 +67,7 @@ describe('normalizeFileUri', () => {
 describe('createAudioRecorder', () => {
   beforeEach(() => {
     jest.resetAllMocks();
+    audioMode.mockResolvedValue(undefined);
   });
 
   it('records 16 kHz mono 16-bit PCM into a WAV file', async () => {
@@ -87,6 +92,8 @@ describe('createAudioRecorder', () => {
       filename: 'recording.wav',
     });
     expect(stream.release).toHaveBeenCalled();
+    // The iOS session is handed back so playback can resume.
+    expect(audioMode).toHaveBeenCalledWith({ allowsRecording: false });
   });
 
   it('returns null for a header-only recording', async () => {
