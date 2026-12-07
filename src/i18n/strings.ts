@@ -481,6 +481,7 @@ const zh = {
     reasons: {
       network: '连不上服务器，请检查网络后重试',
       unauthorized: '登录已失效，请重新登录',
+      forbidden: '你没有权限查看此内容',
       notFound: '服务器上没有这项内容',
       other: '出了点问题，请稍后重试',
     },
@@ -995,6 +996,7 @@ const en: Dict = {
     reasons: {
       network: 'Could not reach the server. Check your connection and try again.',
       unauthorized: 'Your session has ended. Sign in again.',
+      forbidden: 'You do not have access to this.',
       notFound: 'The server does not have this item.',
       other: 'Something went wrong. Try again later.',
     },

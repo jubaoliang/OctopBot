@@ -13,14 +13,20 @@ describe('classifyLoadError', () => {
     expect(classifyLoadError('boom')).toBe('other');
   });
 
-  it('flags dead sessions and forbidden resources as unauthorized', () => {
+  it('flags dead sessions as unauthorized', () => {
     expect(classifyLoadError(parseApiError(401, { error: { code: 'X', message: 'm' } }))).toBe(
       'unauthorized',
     );
     expect(
       classifyLoadError(parseApiError(400, { error: { code: 'TOKEN_EXPIRED', message: 'm' } })),
     ).toBe('unauthorized');
-    expect(classifyLoadError(parseApiError(403, { detail: 'forbidden' }))).toBe('unauthorized');
+  });
+
+  it('tells a permission refusal apart from a dead session', () => {
+    expect(classifyLoadError(parseApiError(403, { detail: 'forbidden' }))).toBe('forbidden');
+    expect(
+      classifyLoadError(parseApiError(403, { error: { code: 'FORBIDDEN', message: 'm' } })),
+    ).toBe('forbidden');
   });
 
   it('separates missing routes from other server errors', () => {
