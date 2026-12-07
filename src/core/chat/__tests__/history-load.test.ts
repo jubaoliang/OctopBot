@@ -4,7 +4,8 @@ import {
   hitlFromHistory,
   normalizeHistoryPage,
 } from '../history-load';
-import { initialChatTurnState, reduceChatTurn } from '../turn-reducer';
+import { emptyProcessCounts } from '../process-counts';
+import { initialChatTurnState, reduceChatTurn, type ChatTurn } from '../turn-reducer';
 
 const titles = { hitlTitle: 'Needs approval', hitlQuestionTitle: 'Needs an answer' };
 
@@ -214,5 +215,123 @@ describe('historyLoaded with server state', () => {
     });
     expect(state.streaming).toBe(false);
     expect(state.busy).toBe(false);
+  });
+});
+
+describe('reopening a thread while a reply is running', () => {
+  const defaults = { hitlTitle: 'HITL', sendFailed: 'failed' };
+  const previous: ChatTurn[] = [
+    { kind: 'user', id: 'hist-0', text: 'first question' },
+    { kind: 'assistant', id: 'hist-1', text: 'first answer' },
+  ];
+  const reopened = () =>
+    reduceChatTurn(reduceChatTurn(initialChatTurnState(), { type: 'threadReady', threadId: 't' }), {
+      type: 'historyLoaded',
+      threadId: 't',
+      turns: previous,
+      trace: [{ kind: 'thinking', text: 'old trace' }],
+      process: { ...emptyProcessCounts(), tools: 3, thinking: 1 },
+      turnActive: true,
+    });
+
+  it('streams the running reply into its own turn, not the previous answer', () => {
+    let state = reopened();
+    const last = state.turns[state.turns.length - 1];
+    expect(last).toMatchObject({ kind: 'assistant', text: '' });
+    expect(state.resumed).toEqual({ turnId: last.id, ended: false });
+    expect(state.trace).toEqual([]);
+    state = reduceChatTurn(state, { type: 'flushTokens', delta: 'second answer' });
+    expect(state.turns).toHaveLength(3);
+    expect(state.turns[1]).toEqual(previous[1]);
+    expect(state.turns[2]).toMatchObject({ id: last.id, text: 'second answer' });
+  });
+
+  it('attaches the running reply trace to its own turn', () => {
+    const state = reduceChatTurn(reopened(), {
+      type: 'frame',
+      frame: { type: 'reasoning', thread_id: 't', content: 'thinking' },
+      defaults,
+    });
+    expect(state.turns[1]).toEqual(previous[1]);
+    const last = state.turns[2];
+    expect(last.kind === 'assistant' ? last.process?.thinking : undefined).toBe(1);
+  });
+
+  it('marks the resumed reply ended and swaps in the reloaded history', () => {
+    let state = reduceChatTurn(reopened(), { type: 'flushTokens', delta: 'second answer' });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: { type: 'turn.ended', thread_id: 't' },
+      defaults,
+    });
+    expect(state.resumed?.ended).toBe(true);
+    expect(state.busy).toBe(false);
+    const reloaded: ChatTurn[] = [
+      ...previous,
+      { kind: 'user', id: 'hist-2', text: 'second question' },
+      { kind: 'assistant', id: 'hist-3', text: 'second answer, stored' },
+    ];
+    state = reduceChatTurn(state, {
+      type: 'historyLoaded',
+      threadId: 't',
+      turns: reloaded,
+      turnActive: false,
+    });
+    expect(state.turns).toEqual(reloaded);
+    expect(state.resumed).toBeNull();
+  });
+
+  it('treats a subscribe reply of "inactive" as the end of the resumed reply', () => {
+    const state = reduceChatTurn(reopened(), {
+      type: 'frame',
+      frame: { type: 'turn_status', thread_id: 't', active: false },
+      defaults,
+    });
+    expect(state.resumed?.ended).toBe(true);
+    expect(state.streaming).toBe(false);
+  });
+
+  it('keeps the placeholder and its text when history is read again mid-reply', () => {
+    let state = reduceChatTurn(reopened(), { type: 'flushTokens', delta: 'partial' });
+    const { resumed } = state;
+    state = reduceChatTurn(state, {
+      type: 'historyLoaded',
+      threadId: 't',
+      turns: previous,
+      turnActive: true,
+    });
+    expect(state.turns).toHaveLength(3);
+    expect(state.turns[2]).toMatchObject({ kind: 'assistant', text: 'partial' });
+    expect(state.resumed).toEqual(resumed);
+    expect(state.streaming).toBe(true);
+  });
+
+  it('adds no placeholder for a paused turn or an idle thread', () => {
+    const ready = reduceChatTurn(initialChatTurnState(), { type: 'threadReady', threadId: 't' });
+    const paused = reduceChatTurn(ready, {
+      type: 'historyLoaded',
+      threadId: 't',
+      turns: previous,
+      hitl: hitlFromHistory({ pending_id: 'p-1' }, titles),
+      turnActive: true,
+    });
+    expect(paused.resumed).toBeNull();
+    expect(paused.turns.filter(t => t.kind === 'assistant')).toHaveLength(1);
+    const idle = reduceChatTurn(ready, { type: 'historyLoaded', threadId: 't', turns: previous });
+    expect(idle.turns).toEqual(previous);
+    expect(idle.resumed).toBeNull();
+  });
+
+  it('adds no placeholder while a turn sent from this screen is streaming', () => {
+    let state = reduceChatTurn(initialChatTurnState(), { type: 'threadReady', threadId: 't' });
+    state = reduceChatTurn(state, { type: 'userSend', text: 'go' });
+    state = reduceChatTurn(state, {
+      type: 'historyLoaded',
+      threadId: 't',
+      turns: previous,
+      turnActive: true,
+    });
+    expect(state.resumed).toBeNull();
+    expect(state.turns[state.turns.length - 1]).toMatchObject({ kind: 'user', text: 'go' });
   });
 });

@@ -301,6 +301,7 @@ export default function ThreadScreen() {
   const threadRef = useRef<string | null>(null);
   const scrollRef = useRef<FlatList<ChatTurn>>(null);
   const ensureThreadRef = useRef<(() => Promise<string | null>) | null>(null);
+  const reloadHistoryRef = useRef<(() => Promise<void>) | null>(null);
   const nearBottomRef = useRef(true);
   const contentHeightRef = useRef(0);
   const scrollEndTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -551,6 +552,15 @@ export default function ThreadScreen() {
     }
   }, [chat.stopRequested]);
 
+  // The reply that was running when the thread opened finished; history now
+  // holds its prompt and answer in place of the streamed placeholder.
+  const resumedEnded = chat.resumed?.ended === true;
+  useEffect(() => {
+    if (resumedEnded) {
+      void reloadHistoryRef.current?.();
+    }
+  }, [resumedEnded]);
+
   // An expired / rejected token ends the session instead of looping.
   useEffect(() => {
     if (connection === 'unauthorized') {
@@ -675,6 +685,65 @@ export default function ThreadScreen() {
     });
     socketRef.current = socket;
 
+    const applyHistory = (threadId: string, page: HistorySnapshot) => {
+      const exchangeProcesses = exchangeProcessesFromHistory(page.messages);
+      const replay: ChatTurn[] = [];
+      for (let i = 0; i < page.messages.length; i += 1) {
+        const m = page.messages[i];
+        if (m.role !== 'user' && m.role !== 'assistant') {
+          continue;
+        }
+        const text = readableText(m.content);
+        const attachments = m.role === 'user' ? historyAttachments(agentId, m) : undefined;
+        if (!text && (attachments === undefined || attachments.length === 0)) {
+          continue;
+        }
+        const id = `hist-${replay.length}`;
+        if (m.status === 'error') {
+          replay.push({ kind: 'error', id, text: text || (attachments?.[0]?.filename ?? '') });
+        } else if (m.role === 'user') {
+          replay.push({ kind: 'user', id, text, attachments });
+        } else {
+          replay.push({ kind: 'assistant', id, text, process: exchangeProcesses.get(i) });
+        }
+      }
+      const counts = processCountsFromHistory(page.messages);
+      dispatch({
+        type: 'historyLoaded',
+        threadId,
+        turns: replay,
+        // A paused turn comes back as an answerable card (same resume path
+        // as a live `hitl_required`); no pending id means no card.
+        hitl: hitlFromHistory(page.hitlPending, {
+          hitlTitle: stringsRef.current.chat.hitlTitle,
+          hitlQuestionTitle: stringsRef.current.chat.hitlQuestionTitle,
+        }),
+        process: { ...emptyProcessCounts(), tools: counts.tools, thinking: counts.thinking },
+        trace: stepsFromHistory(page.messages),
+        turnActive: page.turnActive,
+      });
+    };
+
+    // A reply that was running when the thread opened has finished: its
+    // prompt and stored answer are in history now, so read the newest page.
+    const reloadHistory = async () => {
+      const threadId = threadRef.current;
+      if (!threadId) {
+        return;
+      }
+      try {
+        const page = normalizeHistoryPage(
+          await new ThreadsApi(httpClientRef.current).history(agentId, threadId, { limit: 50 }),
+        );
+        if (!disposed && !page.loading) {
+          applyHistory(threadId, page);
+        }
+      } catch {
+        // The streamed reply stays on screen; reopening the thread shows its prompt.
+      }
+    };
+    reloadHistoryRef.current = reloadHistory;
+
     // One thread bootstrap per (agent, session) scope; concurrent callers
     // share the in-flight promise and a failure clears it for the next try.
     const scope = `${agentId}:${sessionGeneration}`;
@@ -749,44 +818,9 @@ export default function ThreadScreen() {
         if (page.loading) {
           throw new HistoryLoadError();
         }
+        applyHistory(threadId, page);
         setHistoryStatus('idle');
         instantScrollRef.current = true;
-        const exchangeProcesses = exchangeProcessesFromHistory(page.messages);
-        const replay: ChatTurn[] = [];
-        for (let i = 0; i < page.messages.length; i += 1) {
-          const m = page.messages[i];
-          if (m.role !== 'user' && m.role !== 'assistant') {
-            continue;
-          }
-          const text = readableText(m.content);
-          const attachments = m.role === 'user' ? historyAttachments(agentId, m) : undefined;
-          if (!text && (attachments === undefined || attachments.length === 0)) {
-            continue;
-          }
-          const id = `hist-${replay.length}`;
-          if (m.status === 'error') {
-            replay.push({ kind: 'error', id, text: text || (attachments?.[0]?.filename ?? '') });
-          } else if (m.role === 'user') {
-            replay.push({ kind: 'user', id, text, attachments });
-          } else {
-            replay.push({ kind: 'assistant', id, text, process: exchangeProcesses.get(i) });
-          }
-        }
-        const counts = processCountsFromHistory(page.messages);
-        dispatch({
-          type: 'historyLoaded',
-          threadId,
-          turns: replay,
-          // A paused turn comes back as an answerable card (same resume path
-          // as a live `hitl_required`); no pending id means no card.
-          hitl: hitlFromHistory(page.hitlPending, {
-            hitlTitle: stringsRef.current.chat.hitlTitle,
-            hitlQuestionTitle: stringsRef.current.chat.hitlQuestionTitle,
-          }),
-          process: { ...emptyProcessCounts(), tools: counts.tools, thinking: counts.thinking },
-          trace: stepsFromHistory(page.messages),
-          turnActive: page.turnActive,
-        });
         setHistoryStatus('idle');
         // Attach once the socket is open: the snapshot covers the stream
         // up to the fetch, and frames from here on append. The history
@@ -918,6 +952,7 @@ export default function ThreadScreen() {
       socket.close();
       socketRef.current = null;
       ensureThreadRef.current = null;
+      reloadHistoryRef.current = null;
     };
     // agentId / params.thread are stable for the life of this route instance.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1291,8 +1326,13 @@ export default function ThreadScreen() {
       ? { tools: traceTools, thinking: traceThinking }
       : { tools: chat.process.tools, thinking: chat.process.thinking };
   const processVisible = processCounts.tools + processCounts.thinking > 0;
+  // A reply resumed on reopen starts as an empty answer until its first token.
   const showTyping =
-    chat.streaming && (lastTurn === null || lastTurn.kind === 'user' || lastTurn.kind === 'hitl');
+    chat.streaming &&
+    (lastTurn === null ||
+      lastTurn.kind === 'user' ||
+      lastTurn.kind === 'hitl' ||
+      (lastTurn.kind === 'assistant' && !lastTurn.text));
   // Once an answer or HITL card exists, the process row belongs at the start
   // of that turn; while still streaming before text arrives, the footer shows it.
   const processInFooter =
@@ -1712,9 +1752,11 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
           onToggle={onProcessToggle}
         />
       ) : null}
-      <Markdown style={mdStyles} rules={mdRules} onLinkPress={onLinkPress} markdownit={mdParser}>
-        {streaming ? `${balanceStreamingMarkdown(text)} ▍` : text}
-      </Markdown>
+      {text ? (
+        <Markdown style={mdStyles} rules={mdRules} onLinkPress={onLinkPress} markdownit={mdParser}>
+          {streaming ? `${balanceStreamingMarkdown(text)} ▍` : text}
+        </Markdown>
+      ) : null}
       {showActions ? (
         <View style={styles.replyActions}>
           <IconButton

@@ -76,7 +76,7 @@ The history page also carries `history_loading`, `history_status`, `history_retr
 
 - `history_loading: true` — the server is still projecting the thread's history (legacy threads are backfilled off-request). `messages` is empty and `has_more` false; ask again after `history_retry_after_ms` (1500 today). The app polls with the hint clamped to 0.5–5 s, at most 20 times (~30 s), then shows the load as failed with Retry — never as an empty conversation.
 - `hitl_pending` — `null`, or the open pause of a paused turn: `{pending_id, action_requests[], review_configs[]}`, the same shape as `hitl_required.request`. The app restores the approval / question card from it and answers through `POST …/chat/hitl/resume` with that `pending_id`. Older servers sent a bare boolean; without a `pending_id` there is nothing to answer, so the app shows no card.
-- `turn_active: true` — a turn is still streaming server-side. The app shows the thread as replying (composer locked, Stop available) from the first frame, then subscribes over the chat WebSocket; the `turn_status` reply confirms or clears it.
+- `turn_active: true` — a turn is still streaming server-side. The app shows the thread as replying (composer locked, Stop available) from the first frame, then subscribes over the chat WebSocket; the `turn_status` reply confirms or clears it. The server stores a turn's rows only when it finishes, so the running turn's prompt is not in `messages` yet: its live frames stream into a new, empty answer below the stored history, and once it ends (`turn.ended`, `done`, `error`, or an inactive `turn_status`) the app reads the newest page again to show the stored prompt and answer.
 
 ## Chat WebSocket (`src/octop/api/routers/chat/ws.py`)
 

@@ -122,6 +122,13 @@ export interface ChatTurnState {
   optimisticUserId?: string | null;
   /** Id of the error turn added by a recoverable `hitlFailed`, cleared on retry. */
   hitlErrorId?: string | null;
+  /**
+   * A reply that was already running when history loaded. The server stores a
+   * turn's rows only once it finishes, so history lacks its prompt: live
+   * frames stream into the empty placeholder `turnId` instead of the previous
+   * answer, and `ended` asks the screen to read the newest history page again.
+   */
+  resumed?: { turnId: string; ended: boolean } | null;
 }
 
 export type ChatTurnAction =
@@ -208,6 +215,7 @@ export function initialChatTurnState(): ChatTurnState {
     idSeq: 0,
     optimisticUserId: null,
     hitlErrorId: null,
+    resumed: null,
   };
 }
 
@@ -335,6 +343,13 @@ function clearBusy(state: ChatTurnState): ChatTurnState {
     stopRequested: false,
     optimisticUserId: null,
   };
+}
+
+/** The resumed reply finished: its rows are in history now. */
+function endResumed(state: ChatTurnState): ChatTurnState {
+  return state.resumed && !state.resumed.ended
+    ? { ...state, resumed: { ...state.resumed, ended: true } }
+    : state;
 }
 
 function hitlSummary(
@@ -629,11 +644,18 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
         // Stale history for a previous thread — ignore.
         return state;
       }
+      const sameThread = state.threadId === action.threadId;
+      // A resumed reply still running keeps its placeholder and what streamed
+      // into it; once it finished, history carries its prompt and answer.
+      const keepResumed =
+        sameThread && state.resumed != null && !state.resumed.ended && action.turnActive === true;
+      const resumedId = sameThread && !keepResumed ? state.resumed?.turnId : undefined;
       let turns = mergeHistoryTurns(
-        state.threadId === action.threadId ? state.turns : [],
+        sameThread ? state.turns.filter(t => t.id !== resumedId) : [],
         action.turns,
       );
-      const process = action.process ?? emptyProcessCounts();
+      let process = action.process ?? emptyProcessCounts();
+      let trace = action.trace ?? state.trace;
       const hitl = action.hitl === undefined ? state.hitl : action.hitl;
       let idSeq = state.idSeq;
       // A pause reported by history gets the same card a live `hitl_required`
@@ -665,6 +687,20 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
       // A turn still running server-side reads as replying from the first
       // frame; the subscribe reply (`turn_status`) confirms or clears it.
       const remoteStreaming = action.turnActive === true && hitl === null;
+      let resumed = keepResumed ? state.resumed : null;
+      if (remoteStreaming && !liveBusy && !keepResumed) {
+        // History ends at the previous answer; without a boundary the running
+        // reply's tokens would be appended to it. Its own trace starts empty.
+        const next = nextId({ idSeq } as ChatTurnState, 'a');
+        idSeq = next.idSeq;
+        turns = [...turns, { kind: 'assistant', id: next.id, text: '' }];
+        resumed = { turnId: next.id, ended: false };
+        process = emptyProcessCounts();
+        trace = [];
+      } else if (keepResumed) {
+        process = state.process;
+        trace = state.trace;
+      }
       return {
         ...state,
         idSeq,
@@ -672,7 +708,8 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
         turns,
         hitl,
         process,
-        trace: action.trace ?? state.trace,
+        trace,
+        resumed,
         streaming: liveBusy ? state.streaming || remoteStreaming : remoteStreaming,
         busy: liveBusy || remoteStreaming || hitl !== null,
         stopRequested: liveBusy ? state.stopRequested : false,
@@ -1035,6 +1072,10 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
           };
         case 'turn_status': {
           const active = (action.frame as { active?: unknown }).active === true;
+          if (!active) {
+            // Finished between the history read and the subscribe.
+            next = endResumed(next);
+          }
           return {
             ...next,
             streaming: active,
@@ -1044,12 +1085,12 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
         }
         case 'turn.ended':
         case 'done':
-          return clearBusy(next);
+          return clearBusy(endResumed(next));
         case 'error': {
           const message = (action.frame as { message?: unknown }).message;
           const { id, idSeq } = nextId(next, 'e');
           return clearBusy({
-            ...next,
+            ...endResumed(next),
             idSeq,
             hitl: null,
             hitlErrorId: null,
