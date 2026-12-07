@@ -1,6 +1,7 @@
 import {
   BackHandler,
   type GestureResponderEvent,
+  Keyboard,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -8,14 +9,14 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Animated, {
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
-import { Blocks, BookOpen, Settings } from 'lucide-react-native';
+import { Blocks, BookOpen, Search, Settings } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 
@@ -24,10 +25,13 @@ import { AgentAvatar } from '@/components/AgentAvatar';
 import { Collapsible } from '@/components/Collapsible';
 import { drawerWidth } from '@/core/adaptive-layout';
 import { DrawerThreadRow } from '@/components/DrawerThreadRow';
+import { EmptyState } from '@/components/ListStates';
 import { PressableHighlight } from '@/components/PressableHighlight';
+import { SearchField } from '@/components/SearchField';
 import { UnreadBadge } from '@/components/UnreadBadge';
 import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
+import { filterThreadGroups, sectionThreads } from '@/utils/drawer-threads';
 import {
   CSS_EASE_OUT,
   EASE_SHEET,
@@ -90,6 +94,8 @@ export interface DrawerThread {
   pinned: boolean;
   /** Server-reported unread messages; 0 = read. */
   unreadCount: number;
+  /** Epoch ms of the last activity (falls back to creation); null when unknown. */
+  lastActive: number | null;
 }
 
 export interface DrawerTaskGroup {
@@ -128,6 +134,7 @@ interface AppDrawerProps {
   /** Opens an existing conversation. */
   onThreadPress: (group: DrawerTaskGroup, thread: DrawerThread) => void;
   onThreadPin: (group: DrawerTaskGroup, thread: DrawerThread) => void;
+  onThreadRename: (group: DrawerTaskGroup, thread: DrawerThread, title: string) => void;
   onThreadDelete: (group: DrawerTaskGroup, thread: DrawerThread) => void;
 }
 
@@ -163,6 +170,7 @@ export function AppDrawer({
   onGroupPress,
   onThreadPress,
   onThreadPin,
+  onThreadRename,
   onThreadDelete,
 }: AppDrawerProps) {
   const t = useTokens();
@@ -177,12 +185,23 @@ export function AppDrawer({
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   // Groups whose full thread list the reader asked for.
   const [revealed, setRevealed] = useState<Record<string, boolean>>({});
+  const [query, setQuery] = useState('');
+  // Date sections are counted from when the drawer opened; it remounts on
+  // every open, so the boundaries are never more than one session old.
+  const [now] = useState(() => Date.now());
+  const searching = query.trim().length > 0;
+  const shownGroups = useMemo(
+    () => filterThreadGroups(groups, query, strings.chat.newThread),
+    [groups, query, strings.chat.newThread],
+  );
 
   useEffect(() => {
     if (visible) {
       progress.set(withTiming(1, { duration: motion.sheet, easing: EASE_SHEET }));
       return;
     }
+    // The search keyboard must not outlive the panel.
+    Keyboard.dismiss();
     progress.set(
       withTiming(0, { duration: 240, easing: EASE_SHEET }, finished => {
         if (finished) {
@@ -255,7 +274,21 @@ export function AppDrawer({
           <LogoHeader width={62} height={21} color={t.textBody} />
         </View>
 
-        <View style={styles.menuList}>
+        {groups.length > 0 ? (
+          <View style={styles.searchWrap}>
+            <SearchField
+              value={query}
+              onChangeText={setQuery}
+              placeholder={strings.drawer.searchPlaceholder}
+              clearLabel={strings.drawer.clearSearch}
+              testID="drawer-search"
+            />
+          </View>
+        ) : null}
+
+        {/* Results get the room while a query is typed; clearing it brings
+            the destinations back. */}
+        <View style={[styles.menuList, searching ? styles.hidden : null]}>
           <NavRow
             icon={<Blocks size={20} color={t.textBody} />}
             label={strings.drawer.connectApps}
@@ -310,10 +343,16 @@ export function AppDrawer({
               contentContainerStyle={styles.tasksScrollContent}
               showsVerticalScrollIndicator={false}
               showsHorizontalScrollIndicator={false}
+              // Scrolling the results puts the search keyboard away; a tap
+              // on a row still lands while it is up.
+              keyboardDismissMode="on-drag"
+              keyboardShouldPersistTaps="handled"
             >
-              {groups.map(group => {
+              {shownGroups.map(group => {
                 const expanded = collapsed[group.agentId] ?? group.expanded;
-                const showAll = revealed[group.agentId] ?? false;
+                // A search shows every match; otherwise the preview folds
+                // the rest away until asked for.
+                const showAll = searching || (revealed[group.agentId] ?? false);
                 const visible = showAll ? group.items : group.items.slice(0, THREAD_PREVIEW);
                 const hidden = group.items.length - visible.length;
                 const moreLabel = showAll
@@ -322,6 +361,20 @@ export function AppDrawer({
                 // Conversations with unread messages — the group capsule
                 // counts rows, mirroring what each row shows.
                 const groupUnread = group.items.filter(item => item.unreadCount > 0).length;
+                const renderRow = (item: DrawerThread) => {
+                  const title = item.title || strings.chat.newThread;
+                  return (
+                    <DrawerThreadRow
+                      key={item.threadId}
+                      thread={item}
+                      title={title}
+                      onOpen={() => onThreadPress(group, { ...item, title })}
+                      onPin={() => onThreadPin(group, item)}
+                      onRename={next => onThreadRename(group, item, next)}
+                      onDelete={() => onThreadDelete(group, item)}
+                    />
+                  );
+                };
                 return (
                   <View key={group.agentId}>
                     <GroupRow
@@ -336,20 +389,23 @@ export function AppDrawer({
                       }}
                     />
                     <Collapsible expanded={expanded}>
-                      {visible.map(item => {
-                        const title = item.title || strings.chat.newThread;
-                        return (
-                          <DrawerThreadRow
-                            key={item.threadId}
-                            thread={item}
-                            title={title}
-                            onOpen={() => onThreadPress(group, { ...item, title })}
-                            onPin={() => onThreadPin(group, item)}
-                            onDelete={() => onThreadDelete(group, item)}
-                          />
-                        );
-                      })}
-                      {group.items.length > THREAD_PREVIEW ? (
+                      {/* Date labels only on a full list: over a
+                          three-row preview they would outnumber the rows. */}
+                      {showAll
+                        ? sectionThreads(visible, now).map(({ section, items }) => (
+                            <Fragment key={section}>
+                              <Text
+                                accessibilityRole="header"
+                                style={[styles.sectionLabel, { color: t.textTertiary }]}
+                                numberOfLines={1}
+                              >
+                                {strings.drawer.sections[section]}
+                              </Text>
+                              {items.map(renderRow)}
+                            </Fragment>
+                          ))
+                        : visible.map(renderRow)}
+                      {!searching && group.items.length > THREAD_PREVIEW ? (
                         <MoreThreadsRow
                           label={moreLabel}
                           testID={`drawer-more-${group.agentId}`}
@@ -366,6 +422,16 @@ export function AppDrawer({
                   </View>
                 );
               })}
+              {searching && shownGroups.length === 0 ? (
+                <View testID="drawer-search-empty">
+                  <EmptyState
+                    icon={<Search size={22} color={t.textTertiary} />}
+                    title={strings.drawer.noResults}
+                    hint={strings.drawer.noResultsHint}
+                    inline
+                  />
+                </View>
+              ) : null}
             </ScrollView>
           </View>
         ) : null}
@@ -506,9 +572,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
     paddingBottom: 20,
   },
+  searchWrap: {
+    paddingHorizontal: 12,
+    paddingBottom: 12,
+  },
   menuList: {
     paddingHorizontal: 12,
     gap: 2,
+  },
+  hidden: {
+    display: 'none',
   },
   navRow: {
     flexDirection: 'row',
@@ -581,6 +654,13 @@ const styles = StyleSheet.create({
   },
   moreLabel: {
     ...typeScale.subheadline,
+  },
+  sectionLabel: {
+    ...typeScale.footnote,
+    paddingLeft: 40,
+    paddingRight: 12,
+    paddingTop: 10,
+    paddingBottom: 2,
   },
   childEmpty: {
     paddingLeft: 40,
