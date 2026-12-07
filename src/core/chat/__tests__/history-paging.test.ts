@@ -3,6 +3,8 @@ import {
   historyRowKey,
   joinHistoryRows,
   nextHistoryOffset,
+  OLDER_PAGE_HOPS,
+  olderHistoryRows,
   prependHistoryTurns,
   replayTurnsFromHistory,
 } from '../history-paging';
@@ -72,6 +74,99 @@ describe('joinHistoryRows', () => {
   it('returns the held rows untouched when the page is all overlap', () => {
     const newer = [user('m-3', 'c')];
     expect(joinHistoryRows([user('m-3', 'c')], newer)).toBe(newer);
+  });
+});
+
+describe('olderHistoryRows', () => {
+  const at = (row: HistoryMessage, timestamp: number): HistoryMessage => ({ ...row, timestamp });
+
+  it('cuts the page at the oldest row held', () => {
+    const held = [user('m-3', 'c'), assistant('m-4', 'd')];
+    const page = [user('m-1', 'a'), assistant('m-2', 'b'), user('m-3', 'c')];
+    expect(olderHistoryRows(page, held).map(r => r.id)).toEqual(['m-1', 'm-2']);
+  });
+
+  it('drops rows newer than everything held when the page misses it', () => {
+    const held = [at(user('m-3', 'c'), 3000)];
+    const page = [at(user('m-9', 'this session'), 9000), at(assistant('m-10', 'live'), 9500)];
+    expect(olderHistoryRows(page, held)).toEqual([]);
+  });
+
+  it('keeps rows that share the oldest held time unless they are held', () => {
+    const held = [at(toolResult('m-3', 'ls'), 3000), at(assistant('m-4', 'd'), 3000)];
+    const page = [at(user('m-1', 'go'), 2000), at(toolCall('m-2', 'ls'), 3000)];
+    expect(olderHistoryRows(page, held).map(r => r.id)).toEqual(['m-1', 'm-2']);
+  });
+
+  it('falls back to dropping held rows when nothing tells the order', () => {
+    const held = [user('m-3', 'c'), assistant('m-4', 'd')];
+    const page = [user('m-1', 'a'), assistant('m-4', 'd')];
+    expect(olderHistoryRows(page, held).map(r => r.id)).toEqual(['m-1']);
+  });
+
+  it('takes the whole page when nothing is held', () => {
+    const page = [user('m-1', 'a')];
+    expect(olderHistoryRows(page, [])).toBe(page);
+  });
+
+  describe('against a server that pages by offset', () => {
+    // Stored rows oldest-first; the server reads newest-first by offset.
+    const stored: HistoryMessage[] = [];
+    const store = (count: number) => {
+      for (let i = 0; i < count; i += 1) {
+        const n = stored.length;
+        stored.push(at(n % 2 === 0 ? user(`m-${n}`, `q${n}`) : assistant(`m-${n}`, `a${n}`), n));
+      }
+    };
+    const read = (offset: number, limit: number) => {
+      const end = stored.length - offset;
+      return {
+        messages: stored.slice(Math.max(0, end - limit), Math.max(0, end)),
+        hasMore: end - limit > 0,
+      };
+    };
+    // The screen's loop: read on until a page has older rows, at most OLDER_PAGE_HOPS.
+    const showEarlier = (held: HistoryMessage[], offset: number, limit: number) => {
+      let next: number | null = offset;
+      for (let hop = 0; hop < OLDER_PAGE_HOPS && next !== null; hop += 1) {
+        const page = read(next, limit);
+        const older = olderHistoryRows(page.messages, held);
+        next = nextHistoryOffset(next, limit, page.hasMore);
+        if (older.length > 0) {
+          return { rows: [...older, ...held], next };
+        }
+      }
+      return { rows: held, next };
+    };
+
+    beforeEach(() => {
+      stored.length = 0;
+    });
+
+    it('reads older rows only, with no gap, after this session stored more than a page', () => {
+      store(200);
+      const first = read(0, 50);
+      // This session sends turns: 120 rows land on screen under live ids.
+      store(120);
+      let held = first.messages;
+      let next: number | null = nextHistoryOffset(0, 50, first.hasMore);
+      while (next !== null) {
+        const step = showEarlier(held, next, 50);
+        held = step.rows;
+        next = step.next;
+      }
+      // Every row before the first read, once, in order; none of this session's.
+      expect(held.map(r => r.id)).toEqual(stored.slice(0, 200).map(r => r.id));
+    });
+
+    it('drops the overlap after this session stored less than a page', () => {
+      store(120);
+      const first = read(0, 50);
+      store(10);
+      const step = showEarlier(first.messages, 50, 50);
+      expect(step.rows.map(r => r.id)).toEqual(stored.slice(30, 120).map(r => r.id));
+      expect(step.next).toBe(100);
+    });
   });
 });
 

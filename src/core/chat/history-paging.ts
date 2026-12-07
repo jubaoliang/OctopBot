@@ -16,6 +16,13 @@ import type { ChatTurn } from './turn-reducer';
 /** Rows asked for per history request (the server clamps to 1..200). */
 export const HISTORY_PAGE_SIZE = 50;
 
+/**
+ * Older pages one "Show earlier" may read past when every row they hold is
+ * newer than the rows on screen (see `olderHistoryRows`). The offset reached
+ * is kept, so the next request carries on from there.
+ */
+export const OLDER_PAGE_HOPS = 5;
+
 /** Prefix of turn ids that come from history rows (live turns use `u-` / `a-` / …). */
 const HISTORY_ID_PREFIX = 'hist:';
 
@@ -37,9 +44,9 @@ export function historyRowKey(row: HistoryMessage): string {
 }
 
 /**
- * Join an older page onto the rows already read. Both are oldest-first. New
- * rows since the first read shift offsets, so an older page can overlap the
- * rows already held; the copy already held wins and the overlap is dropped.
+ * Join two runs of rows, `older` in front. Both are oldest-first; a row in
+ * both keeps the `newer` copy. Used to lay the newest page over the rows
+ * already read when history is read again.
  */
 export function joinHistoryRows(
   older: HistoryMessage[],
@@ -55,6 +62,45 @@ export function joinHistoryRows(
     }
   }
   return fresh.length === 0 ? newer : [...fresh, ...newer];
+}
+
+/** Server time of a row in ms, when it sent one. */
+function rowTime(row: HistoryMessage): number | null {
+  return typeof row.timestamp === 'number' && Number.isFinite(row.timestamp) ? row.timestamp : null;
+}
+
+/**
+ * The rows of an older page that come before every row already held (both
+ * oldest-first). Offsets count from the newest stored row, so every row
+ * stored since the first read — this session's turns, on screen under live
+ * ids rather than history ids — moves the pages toward the present: a page
+ * can repeat held rows, or hold only rows newer than any held. Rows are cut
+ * at the oldest held row when the page contains it, otherwise by server
+ * time; a row already held is never returned. An empty result while the
+ * server has more means the page is all newer rows: read the next one.
+ */
+export function olderHistoryRows(page: HistoryMessage[], held: HistoryMessage[]): HistoryMessage[] {
+  if (held.length === 0) {
+    return page;
+  }
+  const oldest = held[0];
+  const anchor = page.findIndex(row => historyRowKey(row) === historyRowKey(oldest));
+  let candidates = page;
+  if (anchor >= 0) {
+    candidates = page.slice(0, anchor);
+  } else {
+    const limit = rowTime(oldest);
+    if (limit !== null) {
+      // Equal times are kept: rows of one exchange can share a timestamp,
+      // and the id check below still drops a held one.
+      candidates = page.filter(row => {
+        const time = rowTime(row);
+        return time === null || time <= limit;
+      });
+    }
+  }
+  const heldKeys = new Set(held.map(historyRowKey));
+  return candidates.filter(row => !heldKeys.has(historyRowKey(row)));
 }
 
 /**

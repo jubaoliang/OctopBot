@@ -61,6 +61,8 @@ import {
   HISTORY_PAGE_SIZE,
   joinHistoryRows,
   nextHistoryOffset,
+  OLDER_PAGE_HOPS,
+  olderHistoryRows,
   replayTurnsFromHistory,
 } from '@/core/chat/history-paging';
 import { emptyProcessCounts } from '@/core/chat/process-counts';
@@ -1306,12 +1308,13 @@ export default function ThreadScreen() {
       nearBottomRef.current = false;
     }
     const threads = new ThreadsApi(httpClientRef.current);
-    let rows = historyRowsRef.current;
+    let older: HistoryMessage[] = [];
     let next: number | null = offset;
     try {
-      // Rows written since the first read shift the offsets, so a page can
-      // be all overlap; step past a few of those instead of stalling.
-      for (let hop = 0; hop < 3 && next !== null; hop += 1) {
+      // Rows stored since the first read shift the offsets toward the
+      // present, so a page can be all overlap or all newer rows (this
+      // session's turns); step past a few of those instead of stalling.
+      for (let hop = 0; hop < OLDER_PAGE_HOPS && next !== null; hop += 1) {
         const page = normalizeHistoryPage(
           await threads.history(agentId, threadId, { limit: HISTORY_PAGE_SIZE, offset: next }),
         );
@@ -1321,11 +1324,9 @@ export default function ThreadScreen() {
         if (page.loading) {
           throw new HistoryLoadError();
         }
-        const joined = joinHistoryRows(page.messages, rows);
+        older = olderHistoryRows(page.messages, historyRowsRef.current);
         next = nextHistoryOffset(next, page.limit ?? HISTORY_PAGE_SIZE, page.hasMore);
-        const grew = joined.length > rows.length;
-        rows = joined;
-        if (grew) {
+        if (older.length > 0) {
           break;
         }
       }
@@ -1339,6 +1340,7 @@ export default function ThreadScreen() {
       return;
     }
     olderFailedRef.current = false;
+    const rows = older.length > 0 ? [...older, ...historyRowsRef.current] : historyRowsRef.current;
     historyRowsRef.current = rows;
     olderOffsetRef.current = next;
     dispatch({
