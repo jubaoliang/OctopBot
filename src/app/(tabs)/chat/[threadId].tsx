@@ -69,6 +69,8 @@ import {
 } from '@/core/chat/steer';
 import { chatSocketProbe } from '@/core/chat/handshake-probe';
 import { emptyProcessCounts } from '@/core/chat/process-counts';
+import { createReplyHapticTracker, type ReplyHaptic } from '@/core/chat/reply-haptics';
+import { chatTextScale } from '@/core/chat-preferences';
 import {
   chatFileFromFrame,
   chatFileFromUserAttachment,
@@ -88,6 +90,7 @@ import {
 } from '@/core/chat/turn-reducer';
 import { useAppShell } from '@/features/app-shell';
 import { useAuth } from '@/features/auth';
+import { useChatPreferences } from '@/features/chat-preferences-context';
 import { useNotifications } from '@/features/notifications-context';
 import { useDeviceTools } from '@/features/device-tools-context';
 import { markFreshChatRise } from '@/features/chat-entry';
@@ -100,7 +103,16 @@ import { haptics } from '@/platform/haptics';
 import { KeyboardInsetView } from '@/platform/keyboard';
 import { streamingFetch } from '@/platform/streaming-fetch';
 import { confirmOpenAppActionUrl, confirmOpenHttpUrl } from '@/platform/linking';
-import { EASE_OUT, continuousCorners, layout, motion, radius, typeScale, useTheme } from '@/theme';
+import {
+  EASE_OUT,
+  continuousCorners,
+  layout,
+  motion,
+  radius,
+  scaleType,
+  typeScale,
+  useTheme,
+} from '@/theme';
 import { balanceStreamingMarkdown } from '@/utils/streaming-markdown';
 
 /** Minimal node shape used by custom fence / inline-code rules. */
@@ -172,6 +184,9 @@ const NOTICE_EXIT = FadeOut.duration(motion.press).easing(EASE_OUT);
 export default function ThreadScreen() {
   const { tokens } = useTheme();
   const { t: strings } = useI18n();
+  const chatPreferences = useChatPreferences();
+  // Message text follows the reader's size choice; Dynamic Type stacks on top.
+  const textScale = chatTextScale(chatPreferences.textSize);
   const reduceMotion = useReducedMotion();
   const { setActiveChat, clearActiveChatIf, markThreadRead, openDrawer } = useAppShell();
   const { clearLiveUnread, notifyReply, askPermissionInContext } = useNotifications();
@@ -257,6 +272,33 @@ export default function ThreadScreen() {
   );
   const [viewerImage, setViewerImage] = useState<ViewerImage | null>(null);
   const closeViewer = useCallback(() => setViewerImage(null), []);
+  // Reply haptics: a tick as output starts, success at the end, a cue when
+  // the reply stops to ask. Only for the reader looking at this thread — not
+  // in the background, not while another screen covers this one.
+  const replyHapticsRef = useRef(createReplyHapticTracker());
+  const replyHapticsOnRef = useRef(chatPreferences.replyHaptics);
+  useEffect(() => {
+    replyHapticsOnRef.current = chatPreferences.replyHaptics;
+  }, [chatPreferences.replyHaptics]);
+  const playReplyHaptic = useCallback(
+    (cue: ReplyHaptic) => {
+      if (
+        !replyHapticsOnRef.current ||
+        AppState.currentState !== 'active' ||
+        !navigation.isFocused()
+      ) {
+        return;
+      }
+      if (cue === 'start') {
+        haptics.impact('light');
+      } else if (cue === 'finish') {
+        haptics.notify('success');
+      } else {
+        haptics.notify('warning');
+      }
+    },
+    [navigation],
+  );
   // Inline device-tool approval: the presence node parks the call and this
   // thread renders the approval card in its transcript (never a popup).
   useEffect(() => {
@@ -270,10 +312,11 @@ export default function ThreadScreen() {
         summary: pending.summary,
         detail: pending.detail,
       });
+      playReplyHaptic('attention');
     } else if (!pending && chat.hitl?.deviceCall) {
       dispatch({ type: 'hitlDecide' });
     }
-  }, [deviceTools.pending, chat.threadId, chat.hitl]);
+  }, [deviceTools.pending, chat.threadId, chat.hitl, playReplyHaptic]);
   const [connection, setConnection] = useState<ChatConnectionStatus>('idle');
   // Drives the jump-to-latest control; `nearBottomRef` carries the same
   // fact to autoscroll, which must not read state from a stale render.
@@ -312,7 +355,7 @@ export default function ThreadScreen() {
   // keep clear space above so sections separate from the prose they end.
   const mdStyles = useMemo(
     () => ({
-      body: { color: tokens.textBody, ...typeScale.reading },
+      body: { color: tokens.textBody, ...scaleType(typeScale.reading, textScale) },
       paragraph: { marginTop: 0, marginBottom: 12 },
       strong: { color: tokens.textPrimary, fontWeight: '600' as const },
       em: { color: tokens.textBody },
@@ -331,19 +374,19 @@ export default function ThreadScreen() {
       blockquote_text: { color: tokens.textSecondary },
       heading1: {
         color: tokens.textPrimary,
-        ...typeScale.title2,
+        ...scaleType(typeScale.title2, textScale),
         marginTop: 18,
         marginBottom: 8,
       },
       heading2: {
         color: tokens.textPrimary,
-        ...typeScale.title3,
+        ...scaleType(typeScale.title3, textScale),
         marginTop: 14,
         marginBottom: 8,
       },
       heading3: {
         color: tokens.textPrimary,
-        ...typeScale.headline,
+        ...scaleType(typeScale.headline, textScale),
         marginTop: 12,
         marginBottom: 6,
       },
@@ -386,13 +429,17 @@ export default function ThreadScreen() {
       // Wrap inside maxWidth — ellipsis is hard to reveal on a phone.
       th_text: {
         color: tokens.textPrimary,
-        ...typeScale.subheadline,
+        ...scaleType(typeScale.subheadline, textScale),
         fontWeight: '600' as const,
         flexShrink: 1,
       },
-      td_text: { color: tokens.textBody, ...typeScale.subheadline, flexShrink: 1 },
+      td_text: {
+        color: tokens.textBody,
+        ...scaleType(typeScale.subheadline, textScale),
+        flexShrink: 1,
+      },
     }),
-    [tokens],
+    [tokens, textScale],
   );
 
   const mdRules = useMemo<MdRules>(
@@ -543,6 +590,12 @@ export default function ThreadScreen() {
         typeof frameThread === 'string' &&
         threadRef.current !== null &&
         frameThread !== threadRef.current;
+      if (!foreign) {
+        const cue = replyHapticsRef.current.onFrame(frame);
+        if (cue) {
+          playReplyHaptic(cue);
+        }
+      }
       if (!foreign && frame.type === 'turn.started') {
         replyTextRef.current = '';
       }
@@ -610,7 +663,7 @@ export default function ThreadScreen() {
         outboundRef.current(frame);
       }
     },
-    [flushTokens, notifyReply, agentId],
+    [flushTokens, notifyReply, agentId, playReplyHaptic],
   );
 
   // httpClient flows through a ref: identity changes (logout, URL switch)
@@ -996,6 +1049,8 @@ export default function ThreadScreen() {
       return;
     }
     dispatch({ type: 'stopRequested' });
+    // A stopped reply did not succeed; its terminal frame stays silent.
+    replyHapticsRef.current.cancel();
     const threadId = threadRef.current;
     if (threadId) {
       socketRef.current?.cancel(threadId);
@@ -1468,6 +1523,7 @@ export default function ThreadScreen() {
             tools={processCounts.tools}
             thinking={processCounts.thinking}
             steps={chat.trace}
+            defaultExpanded={chatPreferences.expandThinking}
             onToggle={onProcessToggle}
           />
         ) : null}
@@ -1494,6 +1550,7 @@ export default function ThreadScreen() {
             onWithdraw={
               item.steerPending ? () => withdrawSteer(item.id.slice('steer:'.length)) : undefined
             }
+            textScale={textScale}
           />
         );
       case 'error': {
@@ -1537,6 +1594,7 @@ export default function ThreadScreen() {
               tools={item.process.tools}
               thinking={item.process.thinking}
               steps={item.process.steps}
+              defaultExpanded={chatPreferences.expandThinking}
               onToggle={onProcessToggle}
             />
             {card}
@@ -1556,6 +1614,7 @@ export default function ThreadScreen() {
             mdRules={mdRules}
             onLinkPress={onMarkdownLink}
             process={item.process}
+            expandThinking={chatPreferences.expandThinking}
             onProcessToggle={onProcessToggle}
             onRegenerate={prompt ? () => retrySend(prompt.text, prompt.attachments) : undefined}
             files={item.files}
@@ -1759,6 +1818,7 @@ const UserTurnItem = memo(function UserTurnItem({
   onOpenImage,
   withdrawLabel,
   onWithdraw,
+  textScale,
 }: {
   text: string;
   attachments?: TurnAttachment[];
@@ -1767,6 +1827,7 @@ const UserTurnItem = memo(function UserTurnItem({
   onOpenImage: (image: ViewerImage) => void;
   withdrawLabel?: string;
   onWithdraw?: () => void;
+  textScale: number;
 }) {
   const { tokens: t } = useTheme();
   const images: BubbleImage[] = [];
@@ -1817,6 +1878,7 @@ const UserTurnItem = memo(function UserTurnItem({
           images={images.length > 0 ? images : undefined}
           attachmentNames={names.length > 0 ? names : undefined}
           onPressImage={onOpenImage}
+          textScale={textScale}
         />
       ) : null}
       {access && files.length > 0 ? (
@@ -1848,6 +1910,7 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
   mdRules,
   onLinkPress,
   process,
+  expandThinking,
   onProcessToggle,
   onRegenerate,
   files,
@@ -1861,6 +1924,8 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
   onLinkPress: (url: string) => boolean;
   /** How this answer was produced — shown above it, not after it. */
   process?: { tools: number; thinking: number; steps: ProcessStep[] };
+  /** Open the process card on mount (the reader's preference). */
+  expandThinking: boolean;
   onProcessToggle?: (expanded: boolean) => void;
   /** Re-asks the same prompt; only the newest answer offers it. */
   onRegenerate?: () => void;
@@ -1901,6 +1966,7 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
           tools={process.tools}
           thinking={process.thinking}
           steps={process.steps}
+          defaultExpanded={expandThinking}
           onToggle={onProcessToggle}
         />
       ) : null}

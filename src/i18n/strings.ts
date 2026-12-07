@@ -172,6 +172,13 @@ const zh = {
     testConnection: '测试连接',
     testingConnection: '测试中…',
     backgroundSettings: '允许后台运行',
+    chatTitle: '对话',
+    replyHaptics: '回复震动',
+    expandThinking: '默认展开思考过程',
+    textSize: '文字大小',
+    textSizeNames: { standard: '标准', large: '较大', larger: '更大' },
+    chatFooter: '回复开始、完成或需要你确认时轻微震动，仅在对话页面打开时生效。',
+    textSizeFooter: '调整对话消息的文字大小，会叠加系统字号设置。',
   },
   notifications: {
     defaultTitle: 'Octop 提醒',
@@ -664,6 +671,14 @@ const en: Dict = {
     testConnection: 'Test connection',
     testingConnection: 'Testing…',
     backgroundSettings: 'Allow background running',
+    chatTitle: 'Chat',
+    replyHaptics: 'Reply haptics',
+    expandThinking: 'Expand thinking by default',
+    textSize: 'Text size',
+    textSizeNames: { standard: 'Standard', large: 'Large', larger: 'Larger' },
+    chatFooter:
+      'A light haptic when a reply starts, finishes or needs your decision, only while the conversation is on screen.',
+    textSizeFooter: 'Sets the size of message text, on top of the system text size.',
   },
   notifications: {
     defaultTitle: 'Octop alert',
