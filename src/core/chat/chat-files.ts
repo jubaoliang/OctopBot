@@ -2,14 +2,10 @@
  * Files the assistant sends: live `attachment` frames and the media blocks
  * history keeps on tool / assistant rows. Pure TypeScript — the card, the
  * viewer and the download wrapper only draw or fetch what this decides.
- *
- * Access URLs follow the web console (`agentAttachmentAccessUrl`): pictures,
- * video and audio load through `media/preview`; everything else through
- * `workspace/download`. SVG is never drawn as an image.
  */
 
 import { mediaPreviewPath } from '../api/attachments';
-import type { HistoryMessage, TurnAttachment } from '../api/types';
+import type { HistoryMessage } from '../api/types';
 
 /** What a file card's glyph says about the file. */
 export type FileKind =
@@ -27,12 +23,6 @@ export interface ChatFile {
   url?: string;
   /** Base64 bytes from an inline `attachment` frame (no workspace copy exists). */
   data?: string;
-  /**
-   * Which delivery sent it: the live frame's turn id or the history row's id.
-   * A later turn that rewrites the same path is a new delivery, so it never
-   * opens the cached copy of an earlier one.
-   */
-  delivery?: string;
 }
 
 /** Lowercased extension, or '' (no dot, dotfile, spaces, or longer than 8 characters). */
@@ -229,43 +219,22 @@ function kindFromServer(serverKind: string | undefined, name: string, mime?: str
 }
 
 /**
- * Pictures, video and audio are fetched from `media/preview` (the web
- * console's rule). Documents go through `workspace/download`. SVG stays a
- * document: it is not drawn as an image.
- */
-function deliveredUrl(
-  agentId: string,
-  path: string,
-  blockType: string,
-  mime: string | undefined,
-  kind: FileKind,
-): string {
-  const normalized = (mime ?? '').toLowerCase().split(';')[0].trim();
-  const playable =
-    normalized !== 'image/svg+xml' &&
-    (kind === 'image' ||
-      blockType === 'video' ||
-      blockType === 'audio' ||
-      normalized.startsWith('video/') ||
-      normalized.startsWith('audio/'));
-  return playable ? mediaPreviewForPath(agentId, path, mime) : workspaceDownloadPath(agentId, path);
-}
-
-/**
  * A live `attachment` frame. Two shapes reach the client:
  * a workspace file (`url` / `preview_url`, optional `path`, `filename`,
  * `mime_type`) or an inline payload (`data` base64 + `mime_type`).
  * Returns null for anything that has neither.
  */
-export function chatFileFromFrame(frame: object, agentId: string): ChatFile | null {
-  const raw = frame as Record<string, unknown>;
-  const mime = str(raw.mime_type);
-  const path = str(raw.path);
-  const serverKind = str(raw.kind);
-  const linked = isApiPath(raw.url)
-    ? raw.url
-    : isApiPath(raw.preview_url)
-      ? raw.preview_url
+export function chatFileFromFrame(
+  frame: Record<string, unknown>,
+  agentId: string,
+): ChatFile | null {
+  const mime = str(frame.mime_type);
+  const path = str(frame.path);
+  const serverKind = str(frame.kind);
+  const linked = isApiPath(frame.url)
+    ? frame.url
+    : isApiPath(frame.preview_url)
+      ? frame.preview_url
       : undefined;
   // A non-media file only downloads through `workspace/download`; the
   // preview endpoint serves images and video alone. A download link the
@@ -274,31 +243,20 @@ export function chatFileFromFrame(frame: object, agentId: string): ChatFile | nu
   const url =
     serverKind === 'file' && path && !linkedDownload
       ? workspaceDownloadPath(agentId, path)
-      : (linked ??
-        (path
-          ? deliveredUrl(
-              agentId,
-              path,
-              serverKind ?? 'file',
-              mime,
-              kindFromServer(serverKind, '', mime),
-            )
-          : undefined));
-  const data = str(raw.data);
+      : (linked ?? (path ? workspaceDownloadPath(agentId, path) : undefined));
+  const data = str(frame.data);
   if (!url && !data) {
     return null;
   }
-  const name = str(raw.filename) ?? (path ? basename(path) : url ? nameFromUrl(url) : '');
+  const name = str(frame.filename) ?? (path ? basename(path) : url ? nameFromUrl(url) : '');
   const kind = kindFromServer(serverKind, name, mime);
   const key = path ? `path:${path}` : url ? `url:${url}` : `data:${hashKey(data ?? '')}`;
-  const delivery = str(raw.turn_id);
   return {
     key,
     name,
     kind,
     ...(mime ? { mime } : {}),
     ...(url ? { url } : { data }),
-    ...(delivery ? { delivery } : {}),
   };
 }
 
@@ -310,13 +268,12 @@ const MEDIA_BLOCK_TYPES = new Set(['image', 'file', 'video', 'audio']);
  * to their text (`_append_history_attachments` on the server).
  */
 export function chatFilesFromHistory(
-  message: Pick<HistoryMessage, 'role' | 'content' | 'id'>,
+  message: Pick<HistoryMessage, 'role' | 'content'>,
   agentId: string,
 ): ChatFile[] {
   if (message.role !== 'tool' && message.role !== 'assistant') {
     return [];
   }
-  const delivery = str(message.id);
   const files: ChatFile[] = [];
   for (const raw of message.content as unknown[]) {
     if (typeof raw !== 'object' || raw === null) {
@@ -331,48 +288,13 @@ export function chatFilesFromHistory(
     const mime = str(block.media_type);
     const name = str(block.filename) ?? basename(path);
     const kind = kindFromServer(type, name, mime);
-    files.push({
-      key: `path:${path}`,
-      name,
-      kind,
-      ...(mime ? { mime } : {}),
-      url: deliveredUrl(agentId, path, type, mime, kind),
-      ...(delivery ? { delivery } : {}),
-    });
+    const url =
+      kind === 'image'
+        ? mediaPreviewForPath(agentId, path, mime)
+        : workspaceDownloadPath(agentId, path);
+    files.push({ key: `path:${path}`, name, kind, ...(mime ? { mime } : {}), url });
   }
   return files;
-}
-
-/**
- * A file the user attached. Pictures stay thumbnails; this is the card for
- * everything else, opened through the same download path as an assistant file.
- */
-export function chatFileFromUserAttachment(
-  agentId: string,
-  attachment: TurnAttachment,
-): ChatFile | null {
-  if (attachment.type === 'image') {
-    return null;
-  }
-  const name = attachment.filename ?? basename(attachment.workspace_path);
-  const mime = attachment.media_type;
-  const linked = attachment.url?.startsWith('/api/') === true ? attachment.url : undefined;
-  const url =
-    linked?.includes('/workspace/download?') === true
-      ? linked
-      : attachment.workspace_path
-        ? workspaceDownloadPath(agentId, attachment.workspace_path)
-        : linked;
-  if (!url) {
-    return null;
-  }
-  return {
-    key: `path:${attachment.workspace_path || url}`,
-    name,
-    kind: fileKindOf(name, mime),
-    ...(mime ? { mime } : {}),
-    url,
-  };
 }
 
 /** Appends files not already present (same key), keeping order. */
@@ -410,8 +332,6 @@ const MIME_EXTENSIONS: Record<string, string> = {
   'text/plain': 'txt',
   'text/csv': 'csv',
   'application/zip': 'zip',
-  'video/mp4': 'mp4',
-  'audio/mpeg': 'mp3',
 };
 
 /**
@@ -425,16 +345,7 @@ export function cacheFileName(file: Pick<ChatFile, 'name' | 'mime' | 'kind'>): s
   return ext && !fileExtension(base) ? `${base}.${ext}` : base;
 }
 
-/**
- * Cache folder for one delivery of one file, for one account on one server.
- * The download URL names the agent (two agents can both send
- * `outbound/report.pdf`); the delivery keeps a rewritten file from reusing
- * the bytes of an earlier send. Inline payloads are keyed by their content.
- */
-export function cacheKeyFor(
-  scope: string,
-  file: Pick<ChatFile, 'key' | 'url' | 'delivery'>,
-): string {
-  const source = file.url ? `url:${file.url}` : file.key;
-  return `${hashKey(scope)}-${hashKey(`${source}\n${file.delivery ?? ''}`)}`;
+/** Cache folder for one file of one account on one server. */
+export function cacheKeyFor(scope: string, fileKey: string): string {
+  return `${hashKey(scope)}-${hashKey(fileKey)}`;
 }

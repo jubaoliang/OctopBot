@@ -12,7 +12,6 @@ import Animated, {
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
-  withSpring,
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -25,7 +24,7 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { shareFile } from '@/platform/file-opener';
 import { haptics } from '@/platform/haptics';
 import { RemoteImage } from '@/platform/remote-image';
-import { EASE_OUT, layout, motion, useTokens } from '@/theme';
+import { EASE_OUT, EASE_SHEET, layout, motion, useTokens } from '@/theme';
 
 /** Deepest zoom, and the step a double tap jumps to. */
 const MAX_SCALE = 4;
@@ -38,30 +37,17 @@ const PAN_NONE = 0;
 const PAN_MOVE = 1;
 const PAN_DISMISS = 2;
 
-/** Settle with no overshoot (a zoom landing on a chosen scale). */
-const SETTLE = { duration: 400, dampingRatio: 1 } as const;
-/** Snap a dragged picture back inside the frame. */
-const REPOSITION = { duration: 400, dampingRatio: 0.8 } as const;
-/** The picture leaving with the finger, like a sheet. */
-const DISMISS = { duration: 300, dampingRatio: 0.8 } as const;
-
 /** Keeps a zoomed picture's edges from being dragged past the screen's. */
 function clampOffset(value: number, scale: number, size: number): number {
   'worklet';
-  return Math.min(
-    Math.max(0, (size * scale - size) / 2),
-    Math.max(-Math.max(0, (size * scale - size) / 2), value),
-  );
+  const max = Math.max(0, (size * scale - size) / 2);
+  return Math.min(max, Math.max(-max, value));
 }
 
 /**
  * Full-screen picture, as in Photos: pinch or double-tap to zoom, drag a
  * zoomed picture to look around, drag down (or up) to close. Reduce Motion
- * drops the travel and keeps the fade.
- *
- * Opening a photo is occasional. The motion is spatial: the picture stays
- * under the fingers, and leaving follows the flick. Finger-driven settles
- * are springs; the open and the close button fade on an ease-out.
+ * turns every settle and the fade into an instant change.
  */
 export function ImageViewer({ image, onClose }: { image: ViewerImage; onClose: () => void }) {
   const t = useTokens();
@@ -82,14 +68,11 @@ export function ImageViewer({ image, onClose }: { image: ViewerImage; onClose: (
   const dismissY = useSharedValue(0);
   const panMode = useSharedValue(PAN_NONE);
   const pinching = useSharedValue(0);
-  const reduced = useSharedValue(reduceMotion ? 1 : 0);
   // 0 → 1 on open; back to 0 on close. Everything fades with it.
   const presence = useSharedValue(reduceMotion ? 1 : 0);
   const closing = useSharedValue(0);
 
-  useEffect(() => {
-    reduced.set(reduceMotion ? 1 : 0);
-  }, [reduceMotion, reduced]);
+  const settle = reduceMotion ? 0 : motion.state;
 
   useEffect(() => {
     if (!reduceMotion) {
@@ -115,13 +98,10 @@ export function ImageViewer({ image, onClose }: { image: ViewerImage; onClose: (
     );
   }, [closing, onClose, presence, reduceMotion]);
 
-  const finishDismiss = useCallback(() => {
+  const closeFromGesture = useCallback(() => {
+    haptics.impact('light');
     onClose();
   }, [onClose]);
-
-  const signalDismiss = useCallback(() => {
-    haptics.impact('light');
-  }, []);
 
   const pinch = usePinchGesture({
     onActivate: event => {
@@ -129,7 +109,7 @@ export function ImageViewer({ image, onClose }: { image: ViewerImage; onClose: (
       pinching.set(1);
       // A two-finger touch is a zoom, never a dismissal.
       panMode.set(PAN_NONE);
-      dismissY.set(reduced.get() === 1 ? 0 : withSpring(0, SETTLE));
+      dismissY.set(withTiming(0, { duration: settle, easing: EASE_OUT }));
       savedScale.set(scale.get());
       savedX.set(offsetX.get());
       savedY.set(offsetY.get());
@@ -149,25 +129,17 @@ export function ImageViewer({ image, onClose }: { image: ViewerImage; onClose: (
     onDeactivate: () => {
       'worklet';
       pinching.set(0);
-      const instant = reduced.get() === 1;
+      const timing = { duration: settle, easing: EASE_OUT };
       if (scale.get() <= 1) {
-        scale.set(instant ? 1 : withSpring(1, SETTLE));
-        offsetX.set(instant ? 0 : withSpring(0, SETTLE));
-        offsetY.set(instant ? 0 : withSpring(0, SETTLE));
+        scale.set(withTiming(1, timing));
+        offsetX.set(withTiming(0, timing));
+        offsetY.set(withTiming(0, timing));
         savedScale.set(1);
         return;
       }
       const s = scale.get();
-      offsetX.set(
-        instant
-          ? clampOffset(offsetX.get(), s, width)
-          : withSpring(clampOffset(offsetX.get(), s, width), REPOSITION),
-      );
-      offsetY.set(
-        instant
-          ? clampOffset(offsetY.get(), s, height)
-          : withSpring(clampOffset(offsetY.get(), s, height), REPOSITION),
-      );
+      offsetX.set(withTiming(clampOffset(offsetX.get(), s, width), timing));
+      offsetY.set(withTiming(clampOffset(offsetY.get(), s, height), timing));
       savedScale.set(s);
     },
   });
@@ -207,24 +179,18 @@ export function ImageViewer({ image, onClose }: { image: ViewerImage; onClose: (
       const travelled = Math.abs(event.translationY);
       if (travelled > DISMISS_DISTANCE || Math.abs(event.velocityY) > DISMISS_VELOCITY) {
         closing.set(1);
-        scheduleOnRN(signalDismiss);
         const direction = event.translationY < 0 ? -1 : 1;
-        if (reduced.get() === 1) {
-          scheduleOnRN(finishDismiss);
-          return;
-        }
+        // Carry on the way the finger threw it, then hand back to React.
         dismissY.set(
-          withSpring(direction * height, { ...DISMISS, velocity: event.velocityY }, done => {
+          withTiming(direction * height, { duration: settle, easing: EASE_SHEET }, done => {
             if (done) {
-              scheduleOnRN(finishDismiss);
+              scheduleOnRN(closeFromGesture);
             }
           }),
         );
         return;
       }
-      dismissY.set(
-        reduced.get() === 1 ? 0 : withSpring(0, { ...REPOSITION, velocity: event.velocityY }),
-      );
+      dismissY.set(withTiming(0, { duration: settle, easing: EASE_OUT }));
     },
   });
 
@@ -232,11 +198,11 @@ export function ImageViewer({ image, onClose }: { image: ViewerImage; onClose: (
     numberOfTaps: 2,
     onActivate: event => {
       'worklet';
-      const instant = reduced.get() === 1;
+      const timing = { duration: settle, easing: EASE_OUT };
       if (scale.get() > 1.01) {
-        scale.set(instant ? 1 : withSpring(1, SETTLE));
-        offsetX.set(instant ? 0 : withSpring(0, SETTLE));
-        offsetY.set(instant ? 0 : withSpring(0, SETTLE));
+        scale.set(withTiming(1, timing));
+        offsetX.set(withTiming(0, timing));
+        offsetY.set(withTiming(0, timing));
         savedScale.set(1);
         return;
       }
@@ -251,9 +217,9 @@ export function ImageViewer({ image, onClose }: { image: ViewerImage; onClose: (
         DOUBLE_TAP_SCALE,
         height,
       );
-      scale.set(instant ? DOUBLE_TAP_SCALE : withSpring(DOUBLE_TAP_SCALE, SETTLE));
-      offsetX.set(instant ? x : withSpring(x, SETTLE));
-      offsetY.set(instant ? y : withSpring(y, SETTLE));
+      scale.set(withTiming(DOUBLE_TAP_SCALE, timing));
+      offsetX.set(withTiming(x, timing));
+      offsetY.set(withTiming(y, timing));
       savedScale.set(DOUBLE_TAP_SCALE);
     },
   });

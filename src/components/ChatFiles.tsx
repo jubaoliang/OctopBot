@@ -42,7 +42,7 @@ export function fileSourceFor(file: ChatFile, access: FileAccess): FileSource {
   return {
     ...(file.url ? { url: serverUrl(access.baseUrl, file.url), headers: access.headers } : {}),
     ...(file.data ? { data: file.data } : {}),
-    cacheKey: cacheKeyFor(access.scope, file),
+    cacheKey: cacheKeyFor(access.scope, file.key),
     fileName: cacheFileName(file),
     ...(file.mime ? { mimeType: file.mime } : {}),
   };
@@ -116,16 +116,7 @@ export function AssistantFiles({
 }
 
 /** A file card: type glyph, name with its extension kept, type and size. */
-export function FileCard({
-  file,
-  access,
-  align = 'start',
-}: {
-  file: ChatFile;
-  access: FileAccess;
-  /** User files sit on the trailing edge; assistant files lead the reply. */
-  align?: 'start' | 'end';
-}) {
+export function FileCard({ file, access }: { file: ChatFile; access: FileAccess }) {
   const t = useTokens();
   const { t: strings } = useI18n();
   const source = fileSourceFor(file, access);
@@ -166,7 +157,6 @@ export function FileCard({
       onPress={open}
       style={[
         styles.card,
-        align === 'end' ? styles.cardEnd : null,
         continuousCorners,
         { backgroundColor: t.surface, borderColor: t.borderSubtle },
       ]}
@@ -285,9 +275,6 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: radius.actionCard,
     borderWidth: StyleSheet.hairlineWidth,
-  },
-  cardEnd: {
-    alignSelf: 'flex-end',
   },
   cardText: {
     flex: 1,

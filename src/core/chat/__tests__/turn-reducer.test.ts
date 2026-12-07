@@ -57,50 +57,6 @@ describe('reduceChatTurn', () => {
     expect(state.streaming).toBe(false);
   });
 
-  it('inserts a steer without resetting the answer that is still streaming', () => {
-    let state = reduceChatTurn(initialChatTurnState(), { type: 'userSend', text: 'hello' });
-    state = reduceChatTurn(state, { type: 'flushTokens', delta: 'world' });
-    state = reduceChatTurn(state, {
-      type: 'steerInserted',
-      clientPendingId: 's-1',
-      text: 'also this',
-    });
-    expect(state.streaming).toBe(true);
-    expect(state.turns.map(turn => turn.kind)).toEqual(['user', 'assistant', 'user']);
-    expect(state.turns[2]).toMatchObject({
-      id: 'steer:s-1',
-      steerPending: true,
-      text: 'also this',
-    });
-    state = reduceChatTurn(state, { type: 'steerReleased' });
-    expect(state.turns[2]).toMatchObject({ steerPending: false, text: 'also this' });
-    state = reduceChatTurn(state, {
-      type: 'steerSettled',
-      text: 'also this',
-      messageId: 'm-9',
-    });
-    expect(state.turns.map(turn => (turn.kind === 'user' ? turn.id : turn.kind))).toEqual([
-      'u-1',
-      'assistant',
-      'm-9',
-    ]);
-  });
-
-  it('ignores a steer echo that the steer session will settle', () => {
-    let state = reduceChatTurn(initialChatTurnState(), {
-      type: 'steerInserted',
-      clientPendingId: 's-1',
-      text: 'also this',
-    });
-    state = reduceChatTurn(state, {
-      type: 'frame',
-      frame: { type: 'user', content: 'also this', message_id: 'm-9', meta: { steer: true } },
-      defaults: { hitlTitle: 'HITL', sendFailed: 'failed' },
-    });
-    expect(state.turns).toHaveLength(1);
-    expect(state.turns[0]).toMatchObject({ id: 'steer:s-1' });
-  });
-
   it('keeps busy after stopRequested until terminal frame', () => {
     let state = reduceChatTurn(initialChatTurnState(), {
       type: 'userSend',
@@ -676,35 +632,5 @@ describe('fileReceived', () => {
     expect(mergeHistoryTurns(live, history)).toBe(history);
     const other: ChatTurn[] = [{ kind: 'assistant', id: 'hist-0', text: '' }];
     expect(mergeHistoryTurns(live.slice(1), other)).toHaveLength(2);
-  });
-
-  it('shows a file once when history reloads between the delivery and the answer', () => {
-    const fromHistory = { ...pdf, key: 'path:other-key', delivery: 'msg-2' };
-    const earlier = { ...fromHistory, delivery: 'msg-0' };
-    const live: ChatTurn[] = [
-      { kind: 'user', id: 'u-1', text: 'make a plan' },
-      { kind: 'assistant', id: 'a-1', text: 'Here it', files: [pdf] },
-    ];
-    const history: ChatTurn[] = [
-      { kind: 'user', id: 'hist-0', text: 'last time' },
-      { kind: 'assistant', id: 'hist-1', text: '', files: [earlier] },
-      { kind: 'user', id: 'hist-2', text: 'make a plan' },
-      { kind: 'assistant', id: 'hist-3', text: '', files: [fromHistory] },
-    ];
-    expect(mergeHistoryTurns(live, history).map(t => t.id)).toEqual([
-      'hist-0',
-      'hist-1',
-      'hist-2',
-      'a-1',
-    ]);
-    const otherFile = { ...fromHistory, key: 'path:x.pdf', name: 'x.pdf' };
-    const kept = [...history.slice(0, 3), { ...history[3], files: [otherFile] } as ChatTurn];
-    expect(mergeHistoryTurns(live, kept).map(t => t.id)).toEqual([
-      'hist-0',
-      'hist-1',
-      'hist-2',
-      'hist-3',
-      'a-1',
-    ]);
   });
 });

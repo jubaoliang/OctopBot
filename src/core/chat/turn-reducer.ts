@@ -50,14 +50,7 @@ export interface HitlActionSpec {
 }
 
 export type ChatTurn =
-  | {
-      kind: 'user';
-      id: string;
-      text: string;
-      attachments?: TurnAttachment[];
-      /** Committed into the running turn; withdrawable until the server drains it. */
-      steerPending?: boolean;
-    }
+  | { kind: 'user'; id: string; text: string; attachments?: TurnAttachment[] }
   | {
       kind: 'assistant';
       id: string;
@@ -105,7 +98,7 @@ export interface ChatTurnState {
   turns: ChatTurn[];
   /** True while tokens are flowing or a turn is active. */
   streaming: boolean;
-  /** A reply is running, a stop is unconfirmed, or an approval is open. */
+  /** Composer blocked: streaming, stop waiting for terminal, or HITL. */
   busy: boolean;
   hitl: HitlPending | null;
   process: ProcessCountState;
@@ -135,22 +128,6 @@ export type ChatTurnAction =
   | {
       type: 'userSend';
       text: string;
-      attachments?: TurnAttachment[];
-    }
-  | {
-      /** A steer into the running turn. Does not reset the answer in progress. */
-      type: 'steerInserted';
-      clientPendingId: string;
-      text: string;
-      attachments?: TurnAttachment[];
-    }
-  /** Idle commit, or a new turn: the row stays, the withdraw control goes. */
-  | { type: 'steerReleased' }
-  | { type: 'steerDropped'; clientPendingIds: string[] }
-  | {
-      type: 'steerSettled';
-      text: string;
-      messageId?: string;
       attachments?: TurnAttachment[];
     }
   | {
@@ -548,58 +525,7 @@ export function mergeHistoryTurns(existing: ChatTurn[], history: ChatTurn[]): Ch
   const extras = existing.filter(
     t => !seenIds.has(turnDedupeKey(t)) && !seenContent.has(turnContentKey(t)),
   );
-  if (extras.length === 0) {
-    return history;
-  }
-  return [...withoutFilesLiveAlreadyShows(history, existing, extras), ...extras];
-}
-
-function lastWhere<T>(items: readonly T[], pred: (item: T) => boolean): T | undefined {
-  for (let i = items.length - 1; i >= 0; i -= 1) {
-    if (pred(items[i])) {
-      return items[i];
-    }
-  }
-  return undefined;
-}
-
-function lastIndexWhere<T>(items: readonly T[], pred: (item: T) => boolean): number {
-  for (let i = items.length - 1; i >= 0; i -= 1) {
-    if (pred(items[i])) {
-      return i;
-    }
-  }
-  return -1;
-}
-
-/**
- * A reload mid-turn finds the delivery tool's row stored but not the answer,
- * so history ends in a file-only answer while the live answer (text + the
- * same file) is kept as an extra. Drop that history answer from the current
- * exchange when the live answer already shows every one of its files.
- */
-function withoutFilesLiveAlreadyShows(
-  history: ChatTurn[],
-  existing: ChatTurn[],
-  extras: ChatTurn[],
-): ChatTurn[] {
-  const live = lastWhere(existing, t => t.kind === 'assistant');
-  if (live?.kind !== 'assistant' || !live.files?.length || !extras.includes(live)) {
-    return history;
-  }
-  const liveFiles = live.files;
-  const shown = (file: ChatFile) =>
-    liveFiles.some(f => f.key === file.key || (file.name !== '' && f.name === file.name));
-  const exchangeStart = lastIndexWhere(history, t => t.kind === 'user') + 1;
-  const kept = history.filter(
-    (t, i) =>
-      i < exchangeStart ||
-      t.kind !== 'assistant' ||
-      t.text !== '' ||
-      !t.files?.length ||
-      !t.files.every(shown),
-  );
-  return kept.length === history.length ? history : kept;
+  return extras.length === 0 ? history : [...history, ...extras];
 }
 
 export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): ChatTurnState {
@@ -636,73 +562,6 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
         streaming: liveBusy ? state.streaming : false,
         busy: liveBusy || hitl !== null,
         stopRequested: liveBusy ? state.stopRequested : false,
-      };
-    }
-
-    case 'steerInserted': {
-      const id = `steer:${action.clientPendingId}`;
-      if (state.turns.some(turn => turn.id === id)) {
-        return state;
-      }
-      return {
-        ...state,
-        turns: [
-          ...state.turns,
-          {
-            kind: 'user',
-            id,
-            text: action.text,
-            attachments: action.attachments,
-            steerPending: true,
-          },
-        ],
-      };
-    }
-
-    case 'steerReleased': {
-      let changed = false;
-      const turns = state.turns.map(turn => {
-        if (turn.kind === 'user' && turn.steerPending) {
-          changed = true;
-          return { ...turn, steerPending: false };
-        }
-        return turn;
-      });
-      return changed ? { ...state, turns } : state;
-    }
-
-    case 'steerDropped': {
-      const ids = new Set(action.clientPendingIds.map(id => `steer:${id}`));
-      const turns = state.turns.filter(turn => !(turn.kind === 'user' && ids.has(turn.id)));
-      return turns.length === state.turns.length ? state : { ...state, turns };
-    }
-
-    case 'steerSettled': {
-      const kept = state.turns.filter(
-        turn => !(turn.kind === 'user' && turn.id.startsWith('steer:')),
-      );
-      const text = action.text.trim();
-      const attachments =
-        action.attachments && action.attachments.length > 0 ? action.attachments : undefined;
-      if (!text && !attachments) {
-        return kept.length === state.turns.length ? state : { ...state, turns: kept };
-      }
-      if (action.messageId && kept.some(turn => turn.id === action.messageId)) {
-        return kept.length === state.turns.length ? state : { ...state, turns: kept };
-      }
-      const minted = action.messageId ? null : nextId(state, 'u');
-      return {
-        ...state,
-        idSeq: minted?.idSeq ?? state.idSeq,
-        turns: [
-          ...kept,
-          {
-            kind: 'user',
-            id: action.messageId ?? minted?.id ?? 'u-steer',
-            text,
-            attachments,
-          },
-        ],
       };
     }
 
@@ -1073,11 +932,6 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
           };
         }
         case 'user': {
-          // A drained steer replaces its optimistic row in `steerSettled`.
-          const steerMeta = (action.frame as { meta?: { steer?: unknown } }).meta;
-          if (steerMeta?.steer === true) {
-            return next;
-          }
           // Echo — skip if we already appended the local user turn.
           const content = (action.frame as { content?: unknown }).content;
           if (typeof content !== 'string' || !content) {
