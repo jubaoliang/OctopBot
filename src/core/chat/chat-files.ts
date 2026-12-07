@@ -23,6 +23,12 @@ export interface ChatFile {
   url?: string;
   /** Base64 bytes from an inline `attachment` frame (no workspace copy exists). */
   data?: string;
+  /**
+   * Which delivery sent it: the live frame's turn id or the history row's id.
+   * A later turn that rewrites the same path is a new delivery, so it never
+   * opens the cached copy of an earlier one.
+   */
+  delivery?: string;
 }
 
 /** Lowercased extension, or '' (no dot, dotfile, spaces, or longer than 8 characters). */
@@ -251,12 +257,14 @@ export function chatFileFromFrame(
   const name = str(frame.filename) ?? (path ? basename(path) : url ? nameFromUrl(url) : '');
   const kind = kindFromServer(serverKind, name, mime);
   const key = path ? `path:${path}` : url ? `url:${url}` : `data:${hashKey(data ?? '')}`;
+  const delivery = str(frame.turn_id);
   return {
     key,
     name,
     kind,
     ...(mime ? { mime } : {}),
     ...(url ? { url } : { data }),
+    ...(delivery ? { delivery } : {}),
   };
 }
 
@@ -268,12 +276,13 @@ const MEDIA_BLOCK_TYPES = new Set(['image', 'file', 'video', 'audio']);
  * to their text (`_append_history_attachments` on the server).
  */
 export function chatFilesFromHistory(
-  message: Pick<HistoryMessage, 'role' | 'content'>,
+  message: Pick<HistoryMessage, 'role' | 'content' | 'id'>,
   agentId: string,
 ): ChatFile[] {
   if (message.role !== 'tool' && message.role !== 'assistant') {
     return [];
   }
+  const delivery = str(message.id);
   const files: ChatFile[] = [];
   for (const raw of message.content as unknown[]) {
     if (typeof raw !== 'object' || raw === null) {
@@ -292,7 +301,14 @@ export function chatFilesFromHistory(
       kind === 'image'
         ? mediaPreviewForPath(agentId, path, mime)
         : workspaceDownloadPath(agentId, path);
-    files.push({ key: `path:${path}`, name, kind, ...(mime ? { mime } : {}), url });
+    files.push({
+      key: `path:${path}`,
+      name,
+      kind,
+      ...(mime ? { mime } : {}),
+      url,
+      ...(delivery ? { delivery } : {}),
+    });
   }
   return files;
 }
@@ -345,7 +361,16 @@ export function cacheFileName(file: Pick<ChatFile, 'name' | 'mime' | 'kind'>): s
   return ext && !fileExtension(base) ? `${base}.${ext}` : base;
 }
 
-/** Cache folder for one file of one account on one server. */
-export function cacheKeyFor(scope: string, fileKey: string): string {
-  return `${hashKey(scope)}-${hashKey(fileKey)}`;
+/**
+ * Cache folder for one delivery of one file, for one account on one server.
+ * The download URL names the agent (two agents can both send
+ * `outbound/report.pdf`); the delivery keeps a rewritten file from reusing
+ * the bytes of an earlier send. Inline payloads are keyed by their content.
+ */
+export function cacheKeyFor(
+  scope: string,
+  file: Pick<ChatFile, 'key' | 'url' | 'delivery'>,
+): string {
+  const source = file.url ? `url:${file.url}` : file.key;
+  return `${hashKey(scope)}-${hashKey(`${source}\n${file.delivery ?? ''}`)}`;
 }

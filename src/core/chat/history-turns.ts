@@ -37,7 +37,8 @@ export function turnsFromHistory(agentId: string, messages: HistoryMessage[]): C
   for (let i = 0; i < messages.length; i += 1) {
     const m = messages[i];
     if (m.role === 'tool') {
-      pending = mergeChatFiles(pending, chatFilesFromHistory(m, agentId));
+      // Team rooms tag each member's rows; their files live in that member's workspace.
+      pending = mergeChatFiles(pending, chatFilesFromHistory(m, m.agent_id ?? agentId));
       continue;
     }
     if (m.role !== 'user' && m.role !== 'assistant') {
@@ -47,7 +48,7 @@ export function turnsFromHistory(agentId: string, messages: HistoryMessage[]): C
       flush();
       answerIndex = -1;
     } else {
-      pending = mergeChatFiles(pending, chatFilesFromHistory(m, agentId));
+      pending = mergeChatFiles(pending, chatFilesFromHistory(m, m.agent_id ?? agentId));
     }
     const text = readableText(m.content);
     const attachments = m.role === 'user' ? historyAttachments(agentId, m) : undefined;

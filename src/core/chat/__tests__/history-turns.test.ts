@@ -78,6 +78,31 @@ describe('turnsFromHistory', () => {
     expect(answer.kind === 'assistant' && answer.files?.length).toBe(1);
   });
 
+  it("links a team member's file to that member's workspace", () => {
+    const turns = turnsFromHistory('room', [
+      { role: 'user', content: [{ type: 'text', text: 'q' }] },
+      { role: 'tool', agent_id: 'member-1', content: [pdf] },
+      {
+        role: 'assistant',
+        agent_id: 'member-2',
+        content: [
+          { type: 'text', text: 'a' },
+          { ...pdf, workspace_path: 'outbound/notes.pdf' },
+        ],
+      },
+      { role: 'tool', content: [{ ...pdf, workspace_path: 'outbound/room.pdf' }] },
+    ]);
+    const answer = turns[1];
+    if (answer.kind !== 'assistant') {
+      throw new Error('expected an answer');
+    }
+    expect(answer.files?.map(f => f.url)).toEqual([
+      '/api/agents/member-1/workspace/download?path=outbound%2Fplan.pdf',
+      '/api/agents/member-2/workspace/download?path=outbound%2Fnotes.pdf',
+      '/api/agents/room/workspace/download?path=outbound%2Froom.pdf',
+    ]);
+  });
+
   it('maps user uploads through inbound_attachments, not file cards', () => {
     const turns = turnsFromHistory('main', [
       {

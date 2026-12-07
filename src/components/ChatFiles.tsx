@@ -42,7 +42,7 @@ export function fileSourceFor(file: ChatFile, access: FileAccess): FileSource {
   return {
     ...(file.url ? { url: serverUrl(access.baseUrl, file.url), headers: access.headers } : {}),
     ...(file.data ? { data: file.data } : {}),
-    cacheKey: cacheKeyFor(access.scope, file.key),
+    cacheKey: cacheKeyFor(access.scope, file),
     fileName: cacheFileName(file),
     ...(file.mime ? { mimeType: file.mime } : {}),
   };

@@ -633,4 +633,35 @@ describe('fileReceived', () => {
     const other: ChatTurn[] = [{ kind: 'assistant', id: 'hist-0', text: '' }];
     expect(mergeHistoryTurns(live.slice(1), other)).toHaveLength(2);
   });
+
+  it('shows a file once when history reloads between the delivery and the answer', () => {
+    const fromHistory = { ...pdf, key: 'path:other-key', delivery: 'msg-2' };
+    const earlier = { ...fromHistory, delivery: 'msg-0' };
+    const live: ChatTurn[] = [
+      { kind: 'user', id: 'u-1', text: 'make a plan' },
+      { kind: 'assistant', id: 'a-1', text: 'Here it', files: [pdf] },
+    ];
+    const history: ChatTurn[] = [
+      { kind: 'user', id: 'hist-0', text: 'last time' },
+      { kind: 'assistant', id: 'hist-1', text: '', files: [earlier] },
+      { kind: 'user', id: 'hist-2', text: 'make a plan' },
+      { kind: 'assistant', id: 'hist-3', text: '', files: [fromHistory] },
+    ];
+    expect(mergeHistoryTurns(live, history).map(t => t.id)).toEqual([
+      'hist-0',
+      'hist-1',
+      'hist-2',
+      'a-1',
+    ]);
+    // A file the live answer does not show stays.
+    const otherFile = { ...fromHistory, key: 'path:x.pdf', name: 'x.pdf' };
+    const kept = [...history.slice(0, 3), { ...history[3], files: [otherFile] } as ChatTurn];
+    expect(mergeHistoryTurns(live, kept).map(t => t.id)).toEqual([
+      'hist-0',
+      'hist-1',
+      'hist-2',
+      'hist-3',
+      'a-1',
+    ]);
+  });
 });

@@ -525,7 +525,40 @@ export function mergeHistoryTurns(existing: ChatTurn[], history: ChatTurn[]): Ch
   const extras = existing.filter(
     t => !seenIds.has(turnDedupeKey(t)) && !seenContent.has(turnContentKey(t)),
   );
-  return extras.length === 0 ? history : [...history, ...extras];
+  if (extras.length === 0) {
+    return history;
+  }
+  return [...withoutFilesLiveAlreadyShows(history, existing, extras), ...extras];
+}
+
+/**
+ * A reload mid-turn finds the delivery tool's row stored but not the answer,
+ * so history ends in a file-only answer while the live answer (text + the
+ * same file) is kept as an extra. Drop that history answer from the current
+ * exchange when the live answer already shows every one of its files.
+ */
+function withoutFilesLiveAlreadyShows(
+  history: ChatTurn[],
+  existing: ChatTurn[],
+  extras: ChatTurn[],
+): ChatTurn[] {
+  const live = existing.findLast(t => t.kind === 'assistant');
+  if (live?.kind !== 'assistant' || !live.files?.length || !extras.includes(live)) {
+    return history;
+  }
+  const liveFiles = live.files;
+  const shown = (file: ChatFile) =>
+    liveFiles.some(f => f.key === file.key || (file.name !== '' && f.name === file.name));
+  const exchangeStart = history.findLastIndex(t => t.kind === 'user') + 1;
+  const kept = history.filter(
+    (t, i) =>
+      i < exchangeStart ||
+      t.kind !== 'assistant' ||
+      t.text !== '' ||
+      !t.files?.length ||
+      !t.files.every(shown),
+  );
+  return kept.length === history.length ? history : kept;
 }
 
 export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): ChatTurnState {

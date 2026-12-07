@@ -30,7 +30,7 @@ export interface FileSource {
   headers?: Record<string, string>;
   /** Inline base64 bytes (no server copy). */
   data?: string;
-  /** Cache folder for this file; scope it to server + account + file. */
+  /** Cache folder for this file; scope it to server + account + file + delivery. */
   cacheKey: string;
   /** File name in the cache, so the viewer shows it and picks the type. */
   fileName: string;

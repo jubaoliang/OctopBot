@@ -282,11 +282,41 @@ describe('cache helpers', () => {
   });
 
   it('separates accounts and files in the cache key', () => {
-    const one = cacheKeyFor('server\nuser-1', 'path:a.pdf');
+    const one = cacheKeyFor('server\nuser-1', { key: 'path:a.pdf' });
     expect(one).toMatch(/^[0-9a-f]{8}-[0-9a-f]{8}$/);
-    expect(cacheKeyFor('server\nuser-2', 'path:a.pdf')).not.toBe(one);
-    expect(cacheKeyFor('server\nuser-1', 'path:b.pdf')).not.toBe(one);
-    expect(cacheKeyFor('server\nuser-1', 'path:a.pdf')).toBe(one);
+    expect(cacheKeyFor('server\nuser-2', { key: 'path:a.pdf' })).not.toBe(one);
+    expect(cacheKeyFor('server\nuser-1', { key: 'path:b.pdf' })).not.toBe(one);
+    expect(cacheKeyFor('server\nuser-1', { key: 'path:a.pdf' })).toBe(one);
+  });
+
+  it('keeps agents and deliveries of the same path apart in the cache key', () => {
+    const scope = 'server\nuser-1';
+    const sent = (agent: string, turn: string) =>
+      chatFileFromFrame(
+        { type: 'attachment', kind: 'file', path: 'outbound/report.pdf', turn_id: turn },
+        agent,
+      );
+    const first = sent('writer', 'turn-1');
+    const other = sent('reviewer', 'turn-1');
+    const rewrite = sent('writer', 'turn-2');
+    if (!first || !other || !rewrite) {
+      throw new Error('expected files');
+    }
+    expect(first.delivery).toBe('turn-1');
+    expect(cacheKeyFor(scope, other)).not.toBe(cacheKeyFor(scope, first));
+    expect(cacheKeyFor(scope, rewrite)).not.toBe(cacheKeyFor(scope, first));
+    expect(cacheKeyFor(scope, { ...first })).toBe(cacheKeyFor(scope, first));
+
+    const [stored] = chatFilesFromHistory(
+      {
+        id: 'msg-9',
+        role: 'tool',
+        content: [{ type: 'file', workspace_path: 'outbound/report.pdf' }] as never,
+      },
+      'writer',
+    );
+    expect(stored.delivery).toBe('msg-9');
+    expect(cacheKeyFor(scope, stored)).not.toBe(cacheKeyFor(scope, first));
   });
 });
 
