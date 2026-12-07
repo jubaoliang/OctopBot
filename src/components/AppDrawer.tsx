@@ -349,7 +349,9 @@ export function AppDrawer({
               keyboardShouldPersistTaps="handled"
             >
               {shownGroups.map(group => {
-                const expanded = collapsed[group.agentId] ?? group.expanded;
+                // Matches are never hidden behind a collapsed group: a search
+                // opens every group and leaves the saved state for later.
+                const expanded = searching || (collapsed[group.agentId] ?? group.expanded);
                 // A search shows every match; otherwise the preview folds
                 // the rest away until asked for.
                 const showAll = searching || (revealed[group.agentId] ?? false);
@@ -382,6 +384,9 @@ export function AppDrawer({
                       expanded={expanded}
                       unreadCount={groupUnread}
                       onPress={() => {
+                        if (searching) {
+                          return;
+                        }
                         setCollapsed(prev => ({ ...prev, [group.agentId]: !expanded }));
                         if (!expanded) {
                           onGroupPress(group);

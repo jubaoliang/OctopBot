@@ -2,6 +2,7 @@ import {
   filterThreadGroups,
   parseThreadTime,
   sectionThreads,
+  threadActivityTime,
   threadSection,
 } from '../drawer-threads';
 
@@ -52,12 +53,72 @@ describe('threadSection', () => {
 });
 
 describe('parseThreadTime', () => {
-  it('parses ISO timestamps and rejects missing or bad ones', () => {
+  it('reads integer epoch seconds, the shape stock Octop sends', () => {
+    expect(parseThreadTime(1_796_700_600)).toBe(1_796_700_600_000);
+    expect(parseThreadTime(1_796_700_600.5)).toBe(1_796_700_600_500);
+  });
+
+  it('keeps epoch milliseconds as they are', () => {
+    expect(parseThreadTime(1_796_700_600_000)).toBe(1_796_700_600_000);
+  });
+
+  it('reads numeric strings like numbers', () => {
+    expect(parseThreadTime('1796700600')).toBe(1_796_700_600_000);
+    expect(parseThreadTime(' 1796700600000 ')).toBe(1_796_700_600_000);
+  });
+
+  it('parses ISO timestamps', () => {
     expect(parseThreadTime('2026-12-08T02:30:00Z')).toBe(Date.UTC(2026, 11, 8, 2, 30));
+  });
+
+  it('treats zero, negative, missing and bad values as unknown', () => {
+    expect(parseThreadTime(0)).toBeNull();
+    expect(parseThreadTime(-5)).toBeNull();
+    expect(parseThreadTime('0')).toBeNull();
+    expect(parseThreadTime(Number.NaN)).toBeNull();
+    expect(parseThreadTime(Number.POSITIVE_INFINITY)).toBeNull();
     expect(parseThreadTime(null)).toBeNull();
     expect(parseThreadTime(undefined)).toBeNull();
     expect(parseThreadTime('')).toBeNull();
     expect(parseThreadTime('not a date')).toBeNull();
+  });
+});
+
+describe('threadActivityTime', () => {
+  const seconds = (ms: number) => Math.floor(ms / 1000);
+
+  it('prefers last_active', () => {
+    const at = local(2026, 12, 8, 9);
+    expect(
+      threadActivityTime({ last_active: seconds(at), created_at: seconds(local(2026, 12, 1)) }),
+    ).toBe(at);
+  });
+
+  it('falls back to created_at for a thread with no activity yet', () => {
+    const created = local(2026, 12, 8, 10);
+    expect(threadActivityTime({ last_active: 0, created_at: seconds(created) })).toBe(created);
+    expect(threadActivityTime({ last_active: null, created_at: seconds(created) })).toBe(created);
+  });
+
+  it('returns null when neither time is usable', () => {
+    expect(threadActivityTime({ last_active: 0, created_at: 0 })).toBeNull();
+    expect(threadActivityTime({ last_active: null, created_at: null })).toBeNull();
+  });
+
+  it('sections server rows by local day instead of filing them all under Earlier', () => {
+    const rows = [
+      { id: 'new', last_active: 0, created_at: seconds(local(2026, 12, 8, 10, 29)) },
+      { id: 'today', last_active: seconds(local(2026, 12, 8, 8)), created_at: 1 },
+      { id: 'yesterday', last_active: seconds(local(2026, 12, 7, 20)), created_at: 1 },
+      { id: 'old', last_active: seconds(local(2026, 10, 2)), created_at: 1 },
+    ].map(row => ({ id: row.id, pinned: false, lastActive: threadActivityTime(row) }));
+    expect(
+      sectionThreads(rows, NOW).map(({ section, items }) => [section, items.map(r => r.id)]),
+    ).toEqual([
+      ['today', ['new', 'today']],
+      ['yesterday', ['yesterday']],
+      ['earlier', ['old']],
+    ]);
   });
 });
 

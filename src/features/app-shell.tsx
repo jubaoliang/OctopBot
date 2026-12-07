@@ -15,7 +15,7 @@ import {
   useAppShell,
 } from '@/features/app-shell-context';
 import { useI18n } from '@/i18n/I18nProvider';
-import { parseThreadTime } from '@/utils/drawer-threads';
+import { threadActivityTime } from '@/utils/drawer-threads';
 
 export type { DrawerRoute };
 export { useAppShell };
@@ -31,7 +31,7 @@ function mapThread(
     title: t.title?.trim() ?? '',
     pinned: t.pinned,
     unreadCount: t.unread_count ?? 0,
-    lastActive: parseThreadTime(t.last_active ?? t.created_at),
+    lastActive: threadActivityTime(t),
   };
 }
 
@@ -381,7 +381,10 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
 
   const renameThread = useCallback(
     (group: DrawerTaskGroup, thread: DrawerThread, title: string) => {
-      const setTitle = (next: string) =>
+      // With `from`, the row changes only while it still reads that title, so
+      // a later rename or list refresh is never overwritten when this one
+      // settles.
+      const replaceTitle = (from: string | null, to: string) =>
         setGroups(prev =>
           prev.map(g =>
             g.agentId !== group.agentId
@@ -389,18 +392,27 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
               : {
                   ...g,
                   items: g.items.map(item =>
-                    item.threadId === thread.threadId ? { ...item, title: next } : item,
+                    item.threadId === thread.threadId && (from === null || item.title === from)
+                      ? { ...item, title: to }
+                      : item,
                   ),
                 },
           ),
         );
-      setTitle(title);
-      void new ThreadsApi(httpClient)
-        .update(group.agentId, thread.threadId, { title })
-        .catch(() => {
-          setTitle(thread.title);
+      replaceTitle(null, title);
+      void new ThreadsApi(httpClient).update(group.agentId, thread.threadId, { title }).then(
+        updated => {
+          // The server may clip a long title; show what it stored.
+          const stored = updated.title?.trim();
+          if (stored && stored !== title) {
+            replaceTitle(title, stored);
+          }
+        },
+        () => {
+          replaceTitle(title, thread.title);
           Alert.alert(strings.drawer.renameTitle, strings.drawer.renameFailed);
-        });
+        },
+      );
     },
     [httpClient, strings.drawer.renameFailed, strings.drawer.renameTitle],
   );

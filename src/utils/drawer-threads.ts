@@ -46,13 +46,47 @@ export function threadSection(at: number | null, now: number): Exclude<ThreadSec
   return 'earlier';
 }
 
-/** Epoch ms of a server timestamp, or null when missing or unparsable. */
-export function parseThreadTime(value: string | null | undefined): number | null {
-  if (!value) {
+/**
+ * Below this an epoch value is read as seconds, at or above it as
+ * milliseconds. 1e12 ms is in 2001 and 1e12 s is tens of millennia away, so
+ * no real timestamp is ambiguous.
+ */
+const EPOCH_MS_THRESHOLD = 1e12;
+
+/**
+ * Epoch ms of a server timestamp, or null when missing or unparsable. Stock
+ * Octop sends integer epoch seconds; epoch milliseconds, numeric strings and
+ * ISO strings are accepted too. Zero and negative values mean "never" (a
+ * thread that has not had a turn yet reports `last_active: 0`) and are null.
+ */
+export function parseThreadTime(value: number | string | null | undefined): number | null {
+  let ms: number;
+  if (typeof value === 'number') {
+    ms = value < EPOCH_MS_THRESHOLD ? value * 1000 : value;
+  } else if (typeof value === 'string' && value.trim() !== '') {
+    const text = value.trim();
+    if (/^\d+(\.\d+)?$/.test(text)) {
+      const n = Number(text);
+      ms = n < EPOCH_MS_THRESHOLD ? n * 1000 : n;
+    } else {
+      ms = Date.parse(text);
+    }
+  } else {
     return null;
   }
-  const ms = Date.parse(value);
-  return Number.isNaN(ms) ? null : ms;
+  return Number.isFinite(ms) && ms > 0 ? ms : null;
+}
+
+/**
+ * When a thread was last active, in epoch ms: `last_active`, or
+ * `created_at` while the thread has no activity yet. Null when neither is
+ * usable.
+ */
+export function threadActivityTime(thread: {
+  last_active: number | string | null | undefined;
+  created_at: number | string | null | undefined;
+}): number | null {
+  return parseThreadTime(thread.last_active) ?? parseThreadTime(thread.created_at);
 }
 
 interface SectionableThread {
