@@ -80,7 +80,10 @@ interface ChatInputProps {
 }
 
 export interface ChatInputHandle {
-  /** Replaces the draft with `text` and focuses the field. */
+  /** The field's current, unsent text. */
+  draft: () => string;
+  /** Replaces the draft with `text` and focuses the field. It does not ask:
+   * a caller that may overwrite the user's own words checks `draft` first. */
   fill: (text: string) => void;
 }
 
@@ -182,13 +185,14 @@ export function ChatInput({
   useImperativeHandle(
     ref,
     () => ({
+      draft: () => text,
       fill: next => {
         setText(next);
         baseBeforeVoice.current = next;
         inputRef.current?.focus();
       },
     }),
-    [],
+    [text],
   );
   const pending = pendingAttachments ?? [];
   const hasPending = pending.length > 0;

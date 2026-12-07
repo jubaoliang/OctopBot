@@ -105,7 +105,8 @@ export function UserBubble({
   /** Who sent it ("You"), read before the message by screen readers. */
   speakerLabel?: string;
   /** Opens the message menu. The menu then owns the long press, so the text
-   * is no longer selectable in place — Copy takes that role, as in Messages. */
+   * is not selectable in place; the menu's Select Text opens it in a sheet
+   * where any part can be selected, as in Messages. */
   onLongPress?: () => void;
   /** Screen-reader hint naming what the long press offers. */
   longPressHint?: string;
@@ -129,6 +130,16 @@ export function UserBubble({
       accessible={grouped || onLongPress !== undefined || undefined}
       accessibilityLabel={groupLabel}
       accessibilityHint={onLongPress ? longPressHint : undefined}
+      // The menu as a named action too: TalkBack's actions list and the
+      // VoiceOver rotor reach it without the press-and-hold gesture.
+      accessibilityActions={
+        onLongPress ? [{ name: 'longpress', label: strings.a11y.messageMenu }] : undefined
+      }
+      onAccessibilityAction={event => {
+        if (event.nativeEvent.actionName === 'longpress') {
+          onLongPress?.();
+        }
+      }}
       // Claiming the touch for the long press keeps the transcript from
       // putting the keyboard away on a tap, so the bubble does it.
       onPress={onLongPress ? dismissKeyboard : undefined}

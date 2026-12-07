@@ -39,6 +39,7 @@ import { ChatInput, type ChatInputHandle } from '@/components/ChatInput';
 import { AgentRuntimeBanner } from '@/components/AgentRuntimeBanner';
 import { ChatSkeleton, EmptyState } from '@/components/ListStates';
 import { ProcessCard, SpeakerLabel, UserBubble, type BubbleImage } from '@/components/ChatPieces';
+import { SelectTextSheet } from '@/components/SelectTextSheet';
 import { CodeFence, InlineCode } from '@/components/MarkdownCode';
 import { MarkdownTable } from '@/components/MarkdownTable';
 import { IconButton } from '@/components/IconButton';
@@ -57,6 +58,7 @@ import {
   type HistorySnapshot,
 } from '@/core/chat/history-load';
 import { emptyProcessCounts } from '@/core/chat/process-counts';
+import { markdownPlainText } from '@/core/chat/plain-text';
 import { createReplyHapticTracker, type ReplyHaptic } from '@/core/chat/reply-haptics';
 import { chatTextScale } from '@/core/chat-preferences';
 import { approvalForThread } from '@/core/device-approval-queue';
@@ -110,7 +112,7 @@ import {
   useReadableGutters,
   useTheme,
 } from '@/theme';
-import { messageActions } from '@/utils/message-actions';
+import { editReplacesDraft, messageActions } from '@/utils/message-actions';
 import { replyPreview } from '@/utils/reply-preview';
 import { balanceStreamingMarkdown } from '@/utils/streaming-markdown';
 import { timeSeparators } from '@/utils/time-separators';
@@ -366,6 +368,9 @@ export default function ThreadScreen() {
   const scrollRef = useRef<FlatList<ChatTurn>>(null);
   const composerRef = useRef<ChatInputHandle>(null);
   const [messageMenu, setMessageMenu] = useState<MessageMenuTarget | null>(null);
+  // A menu choice that needs the menu gone first (focus, another sheet).
+  const afterMessageMenuRef = useRef<(() => void) | null>(null);
+  const [selectSheet, setSelectSheet] = useState({ open: false, text: '' });
   const ensureThreadRef = useRef<(() => Promise<string | null>) | null>(null);
   const reloadHistoryRef = useRef<(() => Promise<void>) | null>(null);
   const nearBottomRef = useRef(true);
@@ -502,7 +507,8 @@ export default function ThreadScreen() {
       ),
       code_block: (node: MdNode) => <CodeFence key={node.key} code={String(node.content ?? '')} />,
       // Prose keeps the library's plain Text: the long press belongs to the
-      // reply's menu (Copy, Share), not to in-place selection.
+      // reply's menu, whose Select Text opens the reply in a sheet where any
+      // part can be selected.
       table: (node, children, _parent, styles) => (
         <MarkdownTable key={node.key} style={styles._VIEW_SAFE_table}>
           {children}
@@ -1442,10 +1448,41 @@ export default function ThreadScreen() {
   }, []);
 
   // Only the composer is refilled: the server keeps the thread as it is, and
-  // the edited text goes out as a new turn. Deferred past the sheet's
-  // dismissal so the keyboard attaches to the composer.
-  const editInComposer = useCallback((text: string) => {
-    setTimeout(() => composerRef.current?.fill(text), 0);
+  // the edited text goes out as a new turn. Attachments of the original
+  // message are not put back — the text is what gets edited, and files are
+  // added again with "+". Runs once the menu is off screen, so the focus (and
+  // the keyboard) land on the composer rather than on the closing sheet.
+  const editInComposer = useCallback(
+    (text: string) => {
+      const composer = composerRef.current;
+      if (!composer) {
+        return;
+      }
+      if (!editReplacesDraft(composer.draft(), text)) {
+        composer.fill(text);
+        return;
+      }
+      Alert.alert(strings.chat.replaceDraftTitle, strings.chat.replaceDraftMessage, [
+        { text: strings.common.cancel, style: 'cancel' },
+        {
+          text: strings.chat.replaceDraft,
+          style: 'destructive',
+          onPress: () => composerRef.current?.fill(text),
+        },
+      ]);
+    },
+    [strings],
+  );
+
+  // Holds a choice until the menu has left the screen; see `onDismissed`.
+  const afterMessageMenu = useCallback((run: () => void) => {
+    afterMessageMenuRef.current = run;
+  }, []);
+
+  const onMessageMenuDismissed = useCallback(() => {
+    const next = afterMessageMenuRef.current;
+    afterMessageMenuRef.current = null;
+    next?.();
   }, []);
 
   const messageMenuItems = (target: MessageMenuTarget): ActionSheetItem[] =>
@@ -1461,10 +1498,21 @@ export default function ThreadScreen() {
               void copyText(target.text);
             },
           };
+        case 'select':
+          return {
+            label: strings.chat.selectText,
+            onPress: () => {
+              const text =
+                target.kind === 'assistant' ? markdownPlainText(target.text) : target.text;
+              afterMessageMenu(() => setSelectSheet({ open: true, text }));
+            },
+          };
         case 'edit':
           return {
             label: strings.chat.editMessage,
-            onPress: () => editInComposer(target.text),
+            onPress: () => {
+              afterMessageMenu(() => editInComposer(target.text));
+            },
           };
         case 'share':
           return {
@@ -1850,7 +1898,14 @@ export default function ThreadScreen() {
         cancelLabel={strings.common.cancel}
         dismissLabel={strings.a11y.closeSheet}
         onClose={() => setMessageMenu(null)}
+        onDismissed={onMessageMenuDismissed}
         testID="message-actions"
+      />
+      <SelectTextSheet
+        visible={selectSheet.open}
+        text={selectSheet.text}
+        onClose={() => setSelectSheet(sheet => ({ ...sheet, open: false }))}
+        onDismissed={() => setSelectSheet({ open: false, text: '' })}
       />
     </View>
   );
