@@ -1,4 +1,4 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useEffect, useState } from 'react';
 import Animated, {
   useAnimatedStyle,
@@ -14,6 +14,8 @@ import { EXPERT_ICONS } from '@/components/expert-icons';
 import { IconArrowRight, IconChevronSmall, IconGlobe } from '@/components/icons';
 import { useI18n } from '@/i18n/I18nProvider';
 import type { FileSource } from '@/platform/file-opener';
+import { dismissKeyboard } from '@/platform/keyboard';
+import { PRESSABLE_PLATFORM_PROPS } from '@/platform/pressable-props';
 import { RemoteImage } from '@/platform/remote-image';
 import { CODE_FONT } from '@/theme/code-font';
 import {
@@ -88,6 +90,8 @@ export function UserBubble({
   onPressImage,
   textScale = 1,
   speakerLabel,
+  onLongPress,
+  longPressHint,
 }: {
   text: string;
   /** Inline image thumbnails (preferred over filename-only chips). */
@@ -100,6 +104,11 @@ export function UserBubble({
   textScale?: number;
   /** Who sent it ("You"), read before the message by screen readers. */
   speakerLabel?: string;
+  /** Opens the message menu. The menu then owns the long press, so the text
+   * is no longer selectable in place — Copy takes that role, as in Messages. */
+  onLongPress?: () => void;
+  /** Screen-reader hint naming what the long press offers. */
+  longPressHint?: string;
 }) {
   const t = useTokens();
   const { t: strings } = useI18n();
@@ -113,9 +122,19 @@ export function UserBubble({
         .join(', ')
     : undefined;
   return (
-    <View
-      accessible={grouped || undefined}
+    <Pressable
+      {...PRESSABLE_PLATFORM_PROPS}
+      // Without a menu the bubble stays a plain container, so each image and
+      // file name keeps its own screen-reader stop.
+      accessible={grouped || onLongPress !== undefined || undefined}
       accessibilityLabel={groupLabel}
+      accessibilityHint={onLongPress ? longPressHint : undefined}
+      // Claiming the touch for the long press keeps the transcript from
+      // putting the keyboard away on a tap, so the bubble does it.
+      onPress={onLongPress ? dismissKeyboard : undefined}
+      onLongPress={onLongPress}
+      delayLongPress={350}
+      testID="chat-user-bubble"
       style={[styles.bubble, { backgroundColor: t.overlaySubtle }]}
     >
       {speakerLabel !== undefined && !grouped ? <SpeakerLabel label={speakerLabel} /> : null}
@@ -160,7 +179,7 @@ export function UserBubble({
       ))}
       {text ? (
         <Text
-          selectable
+          selectable={!onLongPress}
           style={[
             styles.bubbleText,
             scaleType(typeScale.reading, textScale),
@@ -170,7 +189,7 @@ export function UserBubble({
           {text}
         </Text>
       ) : null}
-    </View>
+    </Pressable>
   );
 }
 

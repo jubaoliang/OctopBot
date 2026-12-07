@@ -7,7 +7,14 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import { useEffect, useRef, useState } from 'react';
+import {
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type ComponentRef,
+  type Ref,
+} from 'react';
 import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated';
 import { Svg, Path, Rect } from 'react-native-svg';
 import { File, RotateCw, X } from 'lucide-react-native';
@@ -68,6 +75,13 @@ interface ChatInputProps {
    */
   restoreToken?: number;
   restoreText?: string;
+  /** Lets the screen put text back into the field (edit and resend). */
+  ref?: Ref<ChatInputHandle>;
+}
+
+export interface ChatInputHandle {
+  /** Replaces the draft with `text` and focuses the field. */
+  fill: (text: string) => void;
 }
 
 // Module scope: layout-animation builders are not rebuilt per render. Only
@@ -105,6 +119,7 @@ export function ChatInput({
   draftKey,
   restoreToken = 0,
   restoreText = '',
+  ref,
 }: ChatInputProps) {
   const t = useTokens();
   const { t: strings } = useI18n();
@@ -162,6 +177,19 @@ export function ChatInput({
     }
     baseBeforeVoice.current = restoreText;
   }, [restoreToken, restoreText]);
+  const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      fill: next => {
+        setText(next);
+        baseBeforeVoice.current = next;
+        inputRef.current?.focus();
+      },
+    }),
+    [],
+  );
   const pending = pendingAttachments ?? [];
   const hasPending = pending.length > 0;
   const uploading = pending.some(item => item.status === 'uploading');
@@ -386,6 +414,7 @@ export function ChatInput({
           ]}
         >
           <TextInput
+            ref={inputRef}
             style={[styles.input, { color: t.textBody, maxHeight: inputMaxHeight }]}
             // Android reserves extra font padding above and below the line, so
             // the box measured for one line is taller than the line itself and
