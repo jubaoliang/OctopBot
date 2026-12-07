@@ -131,10 +131,13 @@ export type ChatTurnAction =
       type: 'historyLoaded';
       threadId: string;
       turns: ChatTurn[];
+      /** The open pause the history reported; its card is appended to the transcript. */
       hitl?: HitlPending | null;
       process?: ProcessCountState;
       /** Precomputed trace from the replayed messages; derived when omitted. */
       trace?: ProcessStep[];
+      /** The server is still streaming a turn: show it as replying until a terminal frame. */
+      turnActive?: boolean;
     }
   | {
       type: 'userSend';
@@ -626,23 +629,52 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
         // Stale history for a previous thread — ignore.
         return state;
       }
-      const merged = mergeHistoryTurns(
+      let turns = mergeHistoryTurns(
         state.threadId === action.threadId ? state.turns : [],
         action.turns,
       );
       const process = action.process ?? emptyProcessCounts();
       const hitl = action.hitl === undefined ? state.hitl : action.hitl;
+      let idSeq = state.idSeq;
+      // A pause reported by history gets the same card a live `hitl_required`
+      // would have drawn, so the reopened thread can still be answered.
+      if (
+        action.hitl &&
+        !turns.some(t => t.kind === 'hitl' && t.pendingId === action.hitl?.pendingId)
+      ) {
+        const next = nextId(state, 'h');
+        idSeq = next.idSeq;
+        turns = [
+          ...turns.filter(t => t.kind !== 'hitl'),
+          {
+            kind: 'hitl',
+            id: next.id,
+            pendingId: action.hitl.pendingId,
+            summary: action.hitl.summary,
+            detail: action.hitl.detail,
+            actionType: action.hitl.actionType,
+            questions: action.hitl.questions,
+            allowedDecisions: action.hitl.allowedDecisions,
+            actions: action.hitl.actions,
+            process: action.hitl.process,
+          },
+        ];
+      }
       // Preserve an in-flight live turn; history must not unlock the composer mid-stream.
       const liveBusy = state.streaming || state.stopRequested || state.busy;
+      // A turn still running server-side reads as replying from the first
+      // frame; the subscribe reply (`turn_status`) confirms or clears it.
+      const remoteStreaming = action.turnActive === true && hitl === null;
       return {
         ...state,
+        idSeq,
         threadId: action.threadId,
-        turns: merged,
+        turns,
         hitl,
         process,
         trace: action.trace ?? state.trace,
-        streaming: liveBusy ? state.streaming : false,
-        busy: liveBusy || hitl !== null,
+        streaming: liveBusy ? state.streaming || remoteStreaming : remoteStreaming,
+        busy: liveBusy || remoteStreaming || hitl !== null,
         stopRequested: liveBusy ? state.stopRequested : false,
       };
     }
