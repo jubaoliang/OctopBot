@@ -57,13 +57,13 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
   // has a row without reading stale state.
   const groupsRef = useRef<DrawerTaskGroup[]>([]);
   // Push frames, focus and drawer opens all reload, and replies can land in
-  // any order: only the newest answer for the tree, or for one expert's
-  // threads, may write the drawer.
+  // any order: a reply for the tree, or for one expert's threads, may write
+  // the drawer unless a newer one has already been written.
   const [requests] = useState(createRequestSequence);
   // A per-expert reply is superseded by a newer reply for the same expert
-  // and by a whole-tree load that started after it.
+  // and by a whole-tree load that started after it, once either was written.
   const isCurrentThreadsReply = useCallback(
-    (ticket: RequestTicket) => ticket.isLatest() && !requests.startedSince(TREE_REQUEST, ticket),
+    (ticket: RequestTicket) => ticket.isCurrent() && !requests.appliedSince(TREE_REQUEST, ticket),
     [requests],
   );
 
@@ -96,19 +96,20 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
           })),
         );
         // Ignore results that finished after logout / account switch, or
-        // after a newer tree load started.
-        if (activeUserIdRef.current !== forUserId || !ticket.isLatest()) {
+        // after a newer tree load was written.
+        if (activeUserIdRef.current !== forUserId || !ticket.isCurrent()) {
           return;
         }
+        ticket.markApplied();
         setGroups(prev =>
           populated
             .map(({ agent, threads }): DrawerTaskGroup => {
               const existing = prev.find(g => g.agentId === agent.agent_id);
               // Keep what is on screen when this expert's list failed, or
-              // when a newer per-expert refresh already owns the answer.
+              // when a newer per-expert refresh already wrote the answer.
               const keep =
                 existing !== undefined &&
-                (threads === null || requests.startedSince(threadsRequest(agent.agent_id), ticket));
+                (threads === null || requests.appliedSince(threadsRequest(agent.agent_id), ticket));
               return {
                 name: agent.name,
                 agentId: agent.agent_id,
@@ -193,10 +194,11 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
               color: agent.color,
             };
           }
+          if (activeUserIdRef.current !== forUserId || !isCurrentThreadsReply(ticket)) {
+            return;
+          }
+          ticket.markApplied();
           setGroups(prev => {
-            if (activeUserIdRef.current !== forUserId || !isCurrentThreadsReply(ticket)) {
-              return prev;
-            }
             const existing = prev.find(g => g.agentId === agentId);
             if (existing) {
               return prev.map(g =>
@@ -244,6 +246,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
           if (!isCurrentThreadsReply(ticket)) {
             return;
           }
+          ticket.markApplied();
           setGroups(prev =>
             prev.map(g =>
               g.agentId === group.agentId
