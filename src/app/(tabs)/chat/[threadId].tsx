@@ -102,6 +102,7 @@ import { streamingFetch } from '@/platform/streaming-fetch';
 import { confirmOpenAppActionUrl, confirmOpenHttpUrl } from '@/platform/linking';
 import { EASE_OUT, continuousCorners, layout, motion, radius, typeScale, useTheme } from '@/theme';
 import { balanceStreamingMarkdown } from '@/utils/streaming-markdown';
+import { timeSeparators } from '@/utils/time-separators';
 
 /** Minimal node shape used by custom fence / inline-code rules. */
 interface MdNode {
@@ -278,6 +279,9 @@ export default function ThreadScreen() {
   // Drives the jump-to-latest control; `nearBottomRef` carries the same
   // fact to autoscroll, which must not read state from a stale render.
   const [atBottom, setAtBottom] = useState(true);
+  // "Today" for the time captions; refreshed on send and on return to the
+  // app, so a screen left open overnight relabels yesterday's messages.
+  const [now, setNow] = useState(Date.now);
   const socketRef = useRef<ChatSocket | null>(null);
   const threadRef = useRef<string | null>(null);
   const scrollRef = useRef<FlatList<ChatTurn>>(null);
@@ -483,7 +487,7 @@ export default function ThreadScreen() {
     const delta = pendingTokensRef.current;
     if (delta) {
       pendingTokensRef.current = '';
-      dispatch({ type: 'flushTokens', delta });
+      dispatch({ type: 'flushTokens', delta, at: Date.now() });
     }
   }, []);
 
@@ -605,6 +609,7 @@ export default function ThreadScreen() {
           hitlQuestionTitle: stringsRef.current.chat.hitlQuestionTitle,
           sendFailed: stringsRef.current.chat.sendFailed,
         },
+        at: Date.now(),
       });
       if (!foreign) {
         outboundRef.current(frame);
@@ -830,7 +835,7 @@ export default function ThreadScreen() {
       const attachments =
         autoAttachments && autoAttachments.length > 0 ? autoAttachments : undefined;
       dispatch({ type: 'reset' });
-      dispatch({ type: 'userSend', text: autoText, attachments });
+      dispatch({ type: 'userSend', text: autoText, attachments, at: Date.now() });
       void deliver(autoText, attachments);
     } else if (externalDraft) {
       // Deep-linked path text is a draft — never auto-send without consent.
@@ -840,7 +845,7 @@ export default function ThreadScreen() {
         {
           text: strings.chat.externalPromptSend,
           onPress: () => {
-            dispatch({ type: 'userSend', text: externalDraft });
+            dispatch({ type: 'userSend', text: externalDraft, at: Date.now() });
             void deliver(externalDraft, undefined);
           },
         },
@@ -918,6 +923,7 @@ export default function ThreadScreen() {
         return;
       }
       socketRef.current?.resume();
+      setNow(Date.now());
       if (navigation.isFocused()) {
         ackThreadRead();
       }
@@ -950,10 +956,17 @@ export default function ThreadScreen() {
     }
   }, []);
 
+  // The send time stamps the new turn and moves "today" forward with it.
+  const stampSend = useCallback((): number => {
+    const at = Date.now();
+    setNow(at);
+    return at;
+  }, []);
+
   const send = (text: string, attachments?: TurnAttachment[]) => {
     nearBottomRef.current = true;
     setAtBottom(true);
-    dispatch({ type: 'userSend', text, attachments });
+    dispatch({ type: 'userSend', text, attachments, at: stampSend() });
     // The user now has a reason to want notifications (an answer is coming)
     // — the one-shot permission ask belongs here, not at launch.
     askPermissionInContext();
@@ -1289,7 +1302,7 @@ export default function ThreadScreen() {
                 ? { type: 'reject' }
                 : { type: 'approve' },
             ];
-    dispatch({ type: 'hitlDecide', userMessage: answer.message });
+    dispatch({ type: 'hitlDecide', userMessage: answer.message, at: Date.now() });
     const controller = new AbortController();
     hitlAbortRef.current = controller;
     const run = { sawTerminal: false, sawError: false };
@@ -1480,7 +1493,7 @@ export default function ThreadScreen() {
       </View>
     ) : null;
 
-  const renderTurn = ({ item, index }: { item: ChatTurn; index: number }) => {
+  const renderTurnBody = (item: ChatTurn, index: number) => {
     switch (item.kind) {
       case 'user':
         return (
@@ -1565,6 +1578,23 @@ export default function ThreadScreen() {
         );
       }
     }
+  };
+
+  // Captions live inside the row above their message, so keys and the
+  // virtualized layout stay one row per turn.
+  const separators = useMemo(
+    () => timeSeparators(chat.turns.map(turnTime), now, strings.time),
+    [chat.turns, now, strings.time],
+  );
+
+  const renderTurn = ({ item, index }: { item: ChatTurn; index: number }) => {
+    const separator = separators[index];
+    return (
+      <>
+        {separator ? <TimeSeparator label={separator} /> : null}
+        {renderTurnBody(item, index)}
+      </>
+    );
   };
 
   // Only an abnormal connection earns a subtitle: the signed-in account is
@@ -2502,6 +2532,24 @@ function turnKey(turn: ChatTurn): string {
   return turn.id;
 }
 
+/** Messages carry a time; approval cards and error notices do not. */
+function turnTime(turn: ChatTurn): number | undefined {
+  return turn.kind === 'user' || turn.kind === 'assistant' ? turn.at : undefined;
+}
+
+/** A centred, quiet time caption above a message, as in Messages. */
+function TimeSeparator({ label }: { label: string }) {
+  const { tokens } = useTheme();
+  return (
+    <Text
+      testID="chat-time-separator"
+      style={[styles.timeSeparator, { color: tokens.textTertiary }]}
+    >
+      {label}
+    </Text>
+  );
+}
+
 function TurnSeparator() {
   return <View style={styles.turnSeparator} />;
 }
@@ -2539,6 +2587,7 @@ const styles = StyleSheet.create({
     paddingBottom: 24,
   },
   turnSeparator: { height: 20 },
+  timeSeparator: { ...typeScale.caption1, textAlign: 'center', marginBottom: 12 },
   footer: { gap: 20, marginTop: 20 },
   aiCaption: { ...typeScale.caption1, textAlign: 'center', paddingTop: 4 },
   assistantBlock: {
