@@ -8,7 +8,6 @@ import { PressableHighlight } from '@/components/PressableHighlight';
 import { UnreadBadge } from '@/components/UnreadBadge';
 import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
-import { TextPrompt } from '@/platform/text-prompt';
 import { continuousCorners, layout, radius, typeScale, useTokens } from '@/theme';
 
 interface DrawerThreadRowProps {
@@ -16,9 +15,14 @@ interface DrawerThreadRowProps {
   title: string;
   onOpen: () => void;
   onPin: () => void;
-  /** Called with the new, trimmed title. */
-  onRename: (title: string) => void;
+  /**
+   * Asks for the rename prompt. The drawer owns it, so a list that refilters
+   * underneath cannot take it away mid-edit.
+   */
+  onRename: () => void;
   onDelete: () => void;
+  /** The long-press menu is about to open (the drawer drops the search keyboard). */
+  onActionsOpen: () => void;
 }
 
 /**
@@ -34,11 +38,11 @@ export function DrawerThreadRow({
   onPin,
   onRename,
   onDelete,
+  onActionsOpen,
 }: DrawerThreadRowProps) {
   const t = useTokens();
   const { t: strings } = useI18n();
   const [actionsOpen, setActionsOpen] = useState(false);
-  const [renameOpen, setRenameOpen] = useState(false);
 
   const confirmDelete = () => {
     haptics.notify('warning');
@@ -68,6 +72,7 @@ export function DrawerThreadRow({
         onPress={onOpen}
         onLongPress={() => {
           haptics.selection();
+          onActionsOpen();
           setActionsOpen(true);
         }}
         delayLongPress={350}
@@ -98,7 +103,7 @@ export function DrawerThreadRow({
             label: strings.drawer.rename,
             // Deferred like delete: the prompt must not race the sheet out.
             onPress: () => {
-              setTimeout(() => setRenameOpen(true), 0);
+              setTimeout(onRename, 0);
             },
           },
           {
@@ -114,24 +119,6 @@ export function DrawerThreadRow({
         dismissLabel={strings.a11y.closeSheet}
         onClose={() => setActionsOpen(false)}
         testID="thread-actions"
-      />
-
-      <TextPrompt
-        visible={renameOpen}
-        title={strings.drawer.renameTitle}
-        // An untitled thread starts empty rather than with the placeholder.
-        defaultValue={thread.title}
-        placeholder={title}
-        submitLabel={strings.drawer.renameSave}
-        cancelLabel={strings.common.cancel}
-        dismissLabel={strings.a11y.closeSheet}
-        onSubmit={next => {
-          if (next !== thread.title) {
-            onRename(next);
-          }
-        }}
-        onClose={() => setRenameOpen(false)}
-        testID="thread-rename"
       />
     </>
   );

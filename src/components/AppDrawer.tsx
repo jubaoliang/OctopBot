@@ -9,7 +9,15 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  type ComponentRef,
+  Fragment,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import Animated, {
   useAnimatedStyle,
   useReducedMotion,
@@ -31,6 +39,7 @@ import { SearchField } from '@/components/SearchField';
 import { UnreadBadge } from '@/components/UnreadBadge';
 import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
+import { TextPrompt } from '@/platform/text-prompt';
 import { filterThreadGroups, sectionThreads } from '@/utils/drawer-threads';
 import {
   CSS_EASE_OUT,
@@ -190,6 +199,21 @@ export function AppDrawer({
   // every open, so the boundaries are never more than one session old.
   const [now] = useState(() => Date.now());
   const searching = query.trim().length > 0;
+  const searchRef = useRef<ComponentRef<typeof SearchField>>(null);
+  // The rename prompt lives here, not in the row: typing in it must not be
+  // able to refilter the row away, and the prompt with it. The target
+  // outlives `renameOpen` so the sheet keeps its content while it slides out.
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameTarget, setRenameTarget] = useState<{
+    group: DrawerTaskGroup;
+    thread: DrawerThread;
+  } | null>(null);
+  // A row's menu or prompt takes over input: the search field gives up the
+  // keyboard first, or keystrokes meant for the prompt land in the query.
+  const releaseSearch = () => {
+    searchRef.current?.blur();
+    Keyboard.dismiss();
+  };
   const shownGroups = useMemo(
     () => filterThreadGroups(groups, query, strings.chat.newThread),
     [groups, query, strings.chat.newThread],
@@ -277,6 +301,7 @@ export function AppDrawer({
         {groups.length > 0 ? (
           <View style={styles.searchWrap}>
             <SearchField
+              ref={searchRef}
               value={query}
               onChangeText={setQuery}
               placeholder={strings.drawer.searchPlaceholder}
@@ -372,8 +397,13 @@ export function AppDrawer({
                       title={title}
                       onOpen={() => onThreadPress(group, { ...item, title })}
                       onPin={() => onThreadPin(group, item)}
-                      onRename={next => onThreadRename(group, item, next)}
+                      onRename={() => {
+                        releaseSearch();
+                        setRenameTarget({ group, thread: item });
+                        setRenameOpen(true);
+                      }}
                       onDelete={() => onThreadDelete(group, item)}
+                      onActionsOpen={releaseSearch}
                     />
                   );
                 };
@@ -441,6 +471,24 @@ export function AppDrawer({
           </View>
         ) : null}
       </Animated.View>
+
+      <TextPrompt
+        visible={renameOpen}
+        title={strings.drawer.renameTitle}
+        // An untitled thread starts empty rather than with the placeholder.
+        defaultValue={renameTarget?.thread.title ?? ''}
+        placeholder={renameTarget?.thread.title || strings.chat.newThread}
+        submitLabel={strings.drawer.renameSave}
+        cancelLabel={strings.common.cancel}
+        dismissLabel={strings.a11y.closeSheet}
+        onSubmit={next => {
+          if (renameTarget && next !== renameTarget.thread.title) {
+            onThreadRename(renameTarget.group, renameTarget.thread, next);
+          }
+        }}
+        onClose={() => setRenameOpen(false)}
+        testID="thread-rename"
+      />
     </View>
   );
 }

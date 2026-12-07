@@ -32,9 +32,10 @@ appId: com.tencent.octopbot
     id: 'drawer-search-empty'
 - assertVisible:
     id: 'drawer-settings'
-- hideKeyboard
 
-# Rename: open the prompt from the long-press sheet, then cancel it.
+# Rename: open the prompt from the long-press sheet, then cancel it. The
+# search field still has the keyboard here on purpose: the prompt must take
+# it, so typing edits the title instead of refiltering the list.
 # Items are ordered destructive first: Delete, Pin/Unpin, Rename.
 - scrollUntilVisible:
     element:
@@ -53,6 +54,13 @@ appId: com.tencent.octopbot
     visible:
       id: 'thread-rename-input'
     timeout: 8000
+- inputText: 'x'
+# Had the search field kept focus, the query would hide the nav rows and the
+# prompt would be gone.
+- assertVisible:
+    id: 'thread-rename-input'
+- assertVisible:
+    id: 'drawer-settings'
 - assertVisible:
     id: 'thread-rename-submit'
 - tapOn:

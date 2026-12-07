@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { type ComponentRef, useRef, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { BottomSheet } from '@/components/BottomSheet';
@@ -44,6 +44,7 @@ export function TextPromptSheet({
 }: TextPromptProps) {
   const t = useTokens();
   const [value, setValue] = useState(defaultValue);
+  const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const [wasVisible, setWasVisible] = useState(visible);
   // Start from the current value on every open, not from the last edit.
   if (visible !== wasVisible) {
@@ -70,10 +71,15 @@ export function TextPromptSheet({
       dismissLabel={dismissLabel}
       title={title}
       subtitle={message}
+      // Focus once the modal is on screen: an autoFocus that runs before it is
+      // presented draws a caret without taking the keyboard, which then
+      // stays with whatever field had it before.
+      onShow={() => inputRef.current?.focus()}
       testID={testID}
     >
       <View style={styles.body}>
         <TextInput
+          ref={inputRef}
           {...INPUT_TEXT_METRICS}
           style={[styles.field, continuousCorners, { backgroundColor: t.fill, color: t.textBody }]}
           value={value}
@@ -82,7 +88,6 @@ export function TextPromptSheet({
           placeholderTextColor={t.textPlaceholder}
           selectionColor={t.accent}
           accessibilityLabel={title}
-          autoFocus
           selectTextOnFocus
           multiline={false}
           numberOfLines={1}
