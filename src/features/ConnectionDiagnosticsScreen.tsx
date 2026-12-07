@@ -20,7 +20,14 @@ import {
 import { useAuth } from '@/features/auth';
 import { useI18n } from '@/i18n/I18nProvider';
 import { CODE_FONT } from '@/theme/code-font';
-import { continuousCorners, layout, radius, typeScale, useTokens } from '@/theme';
+import {
+  continuousCorners,
+  layout,
+  radius,
+  typeScale,
+  useTokens,
+  useReadableGutters,
+} from '@/theme';
 
 const HEALTH_TIMEOUT_MS = 10_000;
 
@@ -37,6 +44,7 @@ export function ConnectionDiagnosticsScreen() {
   const { t: strings } = useI18n();
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const gutters = useReadableGutters();
   const { baseUrl } = useAuth();
   const [events, setEvents] = useState<readonly ConnectionEvent[]>(() => recentConnectionEvents());
   const [copied, setCopied] = useState(false);
@@ -117,7 +125,7 @@ export function ConnectionDiagnosticsScreen() {
       <SafeAreaView edges={TOP_EDGES} style={styles.safe}>
         <ScreenHeader title={strings.settings.connectionDiagnostics} onBack={goBack} />
         <ScrollView
-          contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}
+          contentContainerStyle={[styles.content, gutters, { paddingBottom: insets.bottom + 24 }]}
           showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}
         >

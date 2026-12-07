@@ -12,7 +12,14 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
 import { openAppSettings } from '@/platform/linking';
 import { telephony } from '@/platform/telephony';
-import { continuousCorners, layout, radius, typeScale, useTokens } from '@/theme';
+import {
+  continuousCorners,
+  layout,
+  radius,
+  typeScale,
+  useTokens,
+  useReadableGutters,
+} from '@/theme';
 
 /**
  * Connect apps — per-capability consent for the device tools this phone
@@ -26,6 +33,7 @@ export function ConnectAppsScreen() {
   const { t: strings } = useI18n();
   const router = useRouter();
   const tabBarFootprint = useTabBarFootprint();
+  const gutters = useReadableGutters();
   const { consent, setConsent, permission, contactsPermission, smsPermission, calendars } =
     useCalendarSync();
 
@@ -51,7 +59,7 @@ export function ConnectAppsScreen() {
           }}
         />
         <ScrollView
-          contentContainerStyle={[styles.content, { paddingBottom: tabBarFootprint + 24 }]}
+          contentContainerStyle={[styles.content, gutters, { paddingBottom: tabBarFootprint + 24 }]}
           showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}
         >
