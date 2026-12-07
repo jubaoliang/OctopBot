@@ -638,6 +638,8 @@ const en: Dict = {
     historyFailed: 'Could not load this conversation',
     historyFailedHint: 'Check the connection and try again',
     historyRetry: 'Try again',
+    showEarlier: 'Show earlier messages',
+    loadingEarlier: 'Loading earlier messages',
     queued: 'Queued',
     queuedCancel: 'Cancel queued message',
     queuePlaceholder: 'Sends when the reply ends',
