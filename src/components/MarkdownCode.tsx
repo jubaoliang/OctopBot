@@ -247,6 +247,7 @@ function CodeViewer({
           {
             backgroundColor: tokens.surface,
             paddingTop: insets.top,
+            // Landscape cutouts and side navigation bars.
             paddingLeft: insets.left,
             paddingRight: insets.right,
           },

@@ -2,13 +2,14 @@ import { useCallback, useRef, useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation, useRouter } from 'expo-router';
-import { BookOpen, CloudOff } from 'lucide-react-native';
+import { BookOpen } from 'lucide-react-native';
 
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
-import { EmptyState, SkeletonList } from '@/components/ListStates';
+import { EmptyState, LoadErrorState, RefreshNotice, SkeletonList } from '@/components/ListStates';
 import { PressableHighlight } from '@/components/PressableHighlight';
 import type { KnowledgeBase } from '@/core/api/types';
 import { KnowledgeApi } from '@/core/api/knowledge';
+import { classifyLoadError, type LoadErrorKind } from '@/core/api/load-error';
 import { useAuth } from '@/features/auth';
 import {
   useGatedLoad,
@@ -17,7 +18,14 @@ import {
 } from '@/features/use-transition-gate';
 import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
-import { continuousCorners, layout, radius, typeScale, useTokens } from '@/theme';
+import {
+  continuousCorners,
+  layout,
+  radius,
+  typeScale,
+  useTokens,
+  useReadableGutters,
+} from '@/theme';
 
 /** Knowledge-base list — browse only; opened from the drawer. */
 export function KnowledgeListScreen() {
@@ -27,12 +35,13 @@ export function KnowledgeListScreen() {
   const router = useRouter();
   const navigation = useNavigation<TransitionAwareNavigation>();
   const insets = useSafeAreaInsets();
+  const gutters = useReadableGutters();
   // The first bases fetch waits out the push so a fast LAN reply can never
   // land its render mid-transition.
   const { waitSettled } = useTransitionGate(navigation);
 
   const [bases, setBases] = useState<KnowledgeBase[] | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [loadError, setLoadError] = useState<LoadErrorKind | null>(null);
   const [pending, setPending] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const requestSeq = useRef(0);
@@ -47,13 +56,13 @@ export function KnowledgeListScreen() {
           return;
         }
         setBases(next);
-        setFailed(false);
-      } catch {
+        setLoadError(null);
+      } catch (error) {
         if (seq !== requestSeq.current) {
           return;
         }
-        setFailed(true);
-        setBases(prev => prev ?? []);
+        // Bases already on screen stay; a first load shows the error state.
+        setLoadError(classifyLoadError(error));
       } finally {
         if (seq === requestSeq.current) {
           setPending(false);
@@ -67,6 +76,12 @@ export function KnowledgeListScreen() {
 
   const onRefresh = () => {
     setRefreshing(true);
+    void load();
+  };
+
+  const retry = () => {
+    setPending(true);
+    setLoadError(null);
     void load();
   };
 
@@ -84,7 +99,7 @@ export function KnowledgeListScreen() {
         <ScreenHeader title={strings.knowledge.title} onBack={goBack} />
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}
+          contentContainerStyle={[styles.content, gutters, { paddingBottom: insets.bottom + 24 }]}
           showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}
           refreshControl={
@@ -95,15 +110,21 @@ export function KnowledgeListScreen() {
             />
           }
         >
-          {pending && bases === null ? (
-            <SkeletonList rows={4} />
-          ) : failed && (bases === null || bases.length === 0) ? (
-            <EmptyState
-              icon={<CloudOff size={26} color={tokens.textTertiary} />}
+          {bases !== null && loadError !== null ? (
+            <View style={styles.notice}>
+              <RefreshNotice onRetry={onRefresh} testID="knowledge-list-refresh-failed" />
+            </View>
+          ) : null}
+          {bases === null && loadError !== null ? (
+            <LoadErrorState
               title={strings.knowledge.errorTitle}
-              hint={strings.knowledge.errorHint}
+              error={loadError}
+              onRetry={retry}
+              retryTestID="knowledge-list-retry"
             />
-          ) : !bases || bases.length === 0 ? (
+          ) : bases === null ? (
+            <SkeletonList rows={4} />
+          ) : bases.length === 0 ? (
             <EmptyState
               icon={<BookOpen size={26} color={tokens.textTertiary} />}
               title={strings.knowledge.emptyTitle}
@@ -184,6 +205,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   dimmed: { opacity: 0.55 },
+  notice: { marginBottom: 12 },
   row: {
     minHeight: layout.hitTarget,
     paddingHorizontal: 16,

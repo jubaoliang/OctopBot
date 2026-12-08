@@ -8,16 +8,18 @@ import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { useTabBarFootprint } from '@/platform/tab-bar';
 import { AgentAvatar } from '@/components/AgentAvatar';
 import { ListGroup, ListRow } from '@/components/List';
-import { EmptyState, SkeletonList } from '@/components/ListStates';
+import { EmptyState, LoadErrorState, RefreshNotice, SkeletonList } from '@/components/ListStates';
 import { SearchField } from '@/components/SearchField';
 import type { AgentSummary } from '@/core/api/types';
+import { classifyLoadError, type LoadErrorKind } from '@/core/api/load-error';
+import { createRequestSequence } from '@/core/request-sequence';
 import { fetchAgents, useAuth } from '@/features/auth';
 import { useAppShell } from '@/features/app-shell';
 import { requestChatHomeAgent } from '@/features/chat-entry';
 import { writeLastAgentId } from '@/features/last-agent-store';
 import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
-import { layout, useTokens } from '@/theme';
+import { layout, useTokens, useReadableGutters } from '@/theme';
 import { groupExpertsByConnection } from '@/core/bridge/roster';
 import { filterAgents } from '@/utils/filter-agents';
 
@@ -33,20 +35,38 @@ export default function ExpertsScreen() {
   const { httpClient, user, ready } = useAuth();
   const router = useRouter();
   const tabBarFootprint = useTabBarFootprint();
+  const gutters = useReadableGutters();
   const [agents, setAgents] = useState<AgentSummary[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<LoadErrorKind | null>(null);
   const [query, setQuery] = useState('');
+  const [requests] = useState(createRequestSequence);
 
   const load = useCallback(() => {
     if (!ready || !user) {
       return;
     }
+    const ticket = requests.begin();
     void fetchAgents(httpClient, user)
-      .then(setAgents)
-      .catch(() => undefined)
-      .finally(() => setLoaded(true));
-  }, [ready, user, httpClient]);
+      .then(next => {
+        if (ticket.isLatest()) {
+          setAgents(next);
+          setLoadError(null);
+        }
+      })
+      .catch((error: unknown) => {
+        if (ticket.isLatest()) {
+          setLoadError(classifyLoadError(error));
+        }
+      })
+      .finally(() => {
+        if (ticket.isLatest()) {
+          setLoaded(true);
+          setRefreshing(false);
+        }
+      });
+  }, [ready, user, httpClient, requests]);
 
   useEffect(() => {
     load();
@@ -54,10 +74,13 @@ export default function ExpertsScreen() {
 
   const refresh = () => {
     setRefreshing(true);
-    void fetchAgents(httpClient, user)
-      .then(setAgents)
-      .catch(() => undefined)
-      .finally(() => setRefreshing(false));
+    load();
+  };
+
+  const retry = () => {
+    setLoadError(null);
+    setLoaded(false);
+    load();
   };
 
   const filtered = useMemo(() => filterAgents(agents, query), [agents, query]);
@@ -77,7 +100,7 @@ export default function ExpertsScreen() {
           subtitle={loaded && agents.length > 0 ? strings.experts.count(agents.length) : undefined}
           onMenu={openDrawer}
         />
-        <View style={styles.searchWrap}>
+        <View style={[styles.searchWrap, gutters]}>
           <SearchField
             value={query}
             onChangeText={setQuery}
@@ -88,7 +111,7 @@ export default function ExpertsScreen() {
         </View>
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={[styles.content, { paddingBottom: tabBarFootprint }]}
+          contentContainerStyle={[styles.content, gutters, { paddingBottom: tabBarFootprint }]}
           showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
@@ -101,7 +124,18 @@ export default function ExpertsScreen() {
             />
           }
         >
-          {!loaded ? <SkeletonList /> : null}
+          {!loaded && loadError === null ? <SkeletonList /> : null}
+          {!loaded && loadError !== null ? (
+            <LoadErrorState
+              title={strings.experts.errorTitle}
+              error={loadError}
+              onRetry={retry}
+              retryTestID="experts-retry"
+            />
+          ) : null}
+          {loaded && loadError !== null ? (
+            <RefreshNotice onRetry={refresh} testID="experts-refresh-failed" />
+          ) : null}
           {grouped.map(group => (
             <ListGroup key={group.key} header={showGroupHeaders ? group.label : undefined}>
               {group.agents.map((agent, index) => {
@@ -147,12 +181,11 @@ export default function ExpertsScreen() {
               inline
             />
           ) : null}
-          {loaded && agents.length === 0 ? (
+          {loaded && loadError === null && agents.length === 0 ? (
             <EmptyState
               icon={<Users size={26} color={tokens.textTertiary} />}
               title={strings.experts.emptyTitle}
               hint={strings.experts.emptyHint}
-              action={{ label: strings.experts.retry, onPress: load, testID: 'experts-retry' }}
             />
           ) : null}
         </ScrollView>
