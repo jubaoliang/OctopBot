@@ -25,11 +25,6 @@ type MdRule = (
 
 /** Bare URLs read as links, as in chat replies. */
 const markdownParser = MarkdownIt({ linkify: true });
-/**
- * Plain text through the same renderer: only paragraphs and line breaks are
- * parsed, so `#`, `*` and the like stay literal characters.
- */
-const plainTextParser = MarkdownIt('zero').enable(['newline']);
 
 /**
  * A whole document (knowledge preview) drawn with the chat's Markdown
@@ -144,6 +139,16 @@ export function MarkdownDocument({ text, format }: { text: string; format: 'mark
     [strings.chat.imageBlocked, tokens.textTertiary],
   );
 
+  // Plain text bypasses the parser: even a paragraph-only Markdown pass
+  // strips each line's indentation and collapses blank lines.
+  if (format === 'plain') {
+    return (
+      <Text selectable style={mdStyles.body}>
+        {text}
+      </Text>
+    );
+  }
+
   const onLinkPress = (url: string) =>
     confirmOpenHttpUrl(url, {
       title: strings.chat.openLinkTitle,
@@ -157,7 +162,7 @@ export function MarkdownDocument({ text, format }: { text: string; format: 'mark
       style={mdStyles}
       rules={mdRules}
       onLinkPress={onLinkPress}
-      markdownit={format === 'markdown' ? markdownParser : plainTextParser}
+      markdownit={markdownParser}
     >
       {text}
     </Markdown>

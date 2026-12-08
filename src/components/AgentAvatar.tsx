@@ -15,7 +15,9 @@ const silenceSvgError = () => undefined;
 
 // Fetched SVG text by URL for the life of the app, so remounting an avatar
 // (Experts, Automation, every Usage row) does not download it again. A
-// failed fetch is not cached, so the next mount tries again.
+// failed fetch is not cached, so the next mount tries again. Capped, oldest
+// first, so changing portrait URLs cannot grow it without bound.
+const SVG_CACHE_LIMIT = 64;
 const svgTextCache = new Map<string, string>();
 const svgRequests = new Map<string, Promise<string>>();
 
@@ -31,6 +33,12 @@ function fetchSvgText(url: string): Promise<string> {
   const request = fetch(url)
     .then(r => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))))
     .then(text => {
+      if (svgTextCache.size >= SVG_CACHE_LIMIT) {
+        const oldest = svgTextCache.keys().next().value;
+        if (oldest !== undefined) {
+          svgTextCache.delete(oldest);
+        }
+      }
       svgTextCache.set(url, text);
       return text;
     })
