@@ -40,7 +40,9 @@ export function MarkdownTable({
   const [viewportW, setViewportW] = useState(0);
   const [contentW, setContentW] = useState(0);
   const [atEnd, setAtEnd] = useState(false);
-  const scrollX = useRef(0);
+  // Latest offset and widths, read by every handler: layout and content-size
+  // events can land in one batch, before state from the other is rendered.
+  const scroll = useRef({ x: 0, viewport: 0, content: 0 });
   const [measured, setMeasured] = useState<number[][]>([]);
   const colWidths = useMemo(() => {
     const cols: number[] = [];
@@ -75,8 +77,9 @@ export function MarkdownTable({
   });
   // Epsilon avoids flicker from sub-pixel layout.
   const needsScroll = viewportW > 0 && contentW > viewportW + 1;
-  const trackEnd = (viewport: number, content: number) => {
-    setAtEnd(scrollX.current + viewport >= content - 1);
+  const trackEnd = () => {
+    const { x, viewport, content } = scroll.current;
+    setAtEnd(x + viewport >= content - 1);
   };
 
   return (
@@ -93,17 +96,23 @@ export function MarkdownTable({
         scrollEventThrottle={32}
         onScroll={event => {
           const { contentOffset, layoutMeasurement, contentSize } = event.nativeEvent;
-          scrollX.current = contentOffset.x;
-          trackEnd(layoutMeasurement.width, contentSize.width);
+          scroll.current = {
+            x: contentOffset.x,
+            viewport: layoutMeasurement.width,
+            content: contentSize.width,
+          };
+          trackEnd();
         }}
         onLayout={event => {
           const width = event.nativeEvent.layout.width;
+          scroll.current.viewport = width;
           setViewportW(width);
-          trackEnd(width, contentW);
+          trackEnd();
         }}
         onContentSizeChange={width => {
+          scroll.current.content = width;
           setContentW(width);
-          trackEnd(viewportW, width);
+          trackEnd();
         }}
       >
         <View style={style}>{grid}</View>
