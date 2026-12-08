@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { ActivityIndicator,
+import {
   Alert,
   AppState,
   FlatList,
@@ -233,7 +233,6 @@ export default function ThreadScreen() {
     baseUrl && user && draftThreadId
       ? draftKey({ server: baseUrl, userId: user.id, agentId, threadId: draftThreadId })
       : undefined;
-  const [historyStatus, setHistoryStatus] = useState<'idle' | 'loading' | 'failed'>('idle');
   const instantScrollRef = useRef(false);
   // Screen-reader announcements only speak for the thread on screen.
   const focusedRef = useRef(navigation.isFocused());
@@ -288,7 +287,7 @@ export default function ThreadScreen() {
   const [connection, setConnection] = useState<ChatConnectionStatus>('idle');
   // Reopening a thread: skeleton while the history loads, inline Retry when
   // it cannot be read (the header only reports the socket).
-  const [historyStatus, setHistoryStatus] = useState<'idle' | 'loading' | 'error'>(() =>
+  const [historyStatus, setHistoryStatus] = useState<'idle' | 'loading' | 'failed'>(() =>
     existingThreadId ? 'loading' : 'idle',
   );
   // Drives the jump-to-latest control; `nearBottomRef` carries the same
@@ -1272,7 +1271,7 @@ export default function ThreadScreen() {
   const retryHistory = () => {
     haptics.selection();
     setHistoryStatus('loading');
-    void ensureThreadRef.current?.();
+    reconnect();
   };
 
   const jumpToLatest = () => {
