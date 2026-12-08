@@ -22,6 +22,27 @@ function decodePart(value: string): string {
 }
 
 /**
+ * A `mailto:` link for the OS mail composer. Every part is percent-encoded
+ * (RFC 6068): `URLSearchParams` writes spaces as `+`, which mail apps show as
+ * a literal plus sign.
+ */
+export function mailtoUrl({
+  to,
+  subject,
+  body,
+}: {
+  to: string;
+  subject?: string;
+  body?: string;
+}): string {
+  const query = [
+    subject ? `subject=${encodeURIComponent(subject)}` : null,
+    body ? `body=${encodeURIComponent(body)}` : null,
+  ].filter(part => part !== null);
+  return `mailto:${encodeURIComponent(to)}${query.length > 0 ? `?${query.join('&')}` : ''}`;
+}
+
+/**
  * Human-readable text for a `tel:` / `sms:` / `mailto:` link, for a
  * confirmation dialog: the decoded recipient, then the subject and body on
  * their own lines. Never shows percent-encoding.

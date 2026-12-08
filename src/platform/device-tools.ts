@@ -4,6 +4,7 @@ import {
   type DeviceTool,
   type DeviceToolHandlers,
 } from '@/core/device-tools';
+import { mailtoUrl } from '@/utils/safe-url';
 
 import { calendarReader } from './calendar';
 import { contactsReader } from './contacts';
@@ -80,17 +81,7 @@ export function buildDeviceTools(): DeviceTool[] {
     dial: ({ number }) => action(`tel:${encodeURIComponent(number)}`),
     composeSms: ({ number, body }) =>
       action(`sms:${encodeURIComponent(number)}${body ? `?body=${encodeURIComponent(body)}` : ''}`),
-    composeMail: ({ to, subject, body }) => {
-      const params = new URLSearchParams();
-      if (subject) {
-        params.set('subject', subject);
-      }
-      if (body) {
-        params.set('body', body);
-      }
-      const qs = params.toString();
-      return action(`mailto:${encodeURIComponent(to)}${qs ? `?${qs}` : ''}`);
-    },
+    composeMail: input => action(mailtoUrl(input)),
     ...(telephony.supported
       ? {
           readSms: async (input: { query?: string; limit?: number }) => {

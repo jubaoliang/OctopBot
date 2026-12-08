@@ -1,4 +1,4 @@
-import { describeActionUrl, isHttpUrl } from '../safe-url';
+import { describeActionUrl, isHttpUrl, mailtoUrl } from '../safe-url';
 
 describe('isHttpUrl', () => {
   it('accepts ordinary web links', () => {
@@ -31,5 +31,23 @@ describe('describeActionUrl', () => {
 
   it('keeps malformed percent-encoding readable instead of throwing', () => {
     expect(describeActionUrl('tel:%E4')).toBe('%E4');
+  });
+});
+
+describe('mailtoUrl', () => {
+  it('percent-encodes spaces and plus signs instead of writing +', () => {
+    expect(mailtoUrl({ to: 'a@b.c', subject: 'Weekly report', body: '1 + 1 = 2' })).toBe(
+      'mailto:a%40b.c?subject=Weekly%20report&body=1%20%2B%201%20%3D%202',
+    );
+  });
+
+  it('omits empty fields', () => {
+    expect(mailtoUrl({ to: 'a@b.c' })).toBe('mailto:a%40b.c');
+    expect(mailtoUrl({ to: 'a@b.c', body: 'hi' })).toBe('mailto:a%40b.c?body=hi');
+  });
+
+  it('round-trips through the confirmation text', () => {
+    const url = mailtoUrl({ to: 'a@b.c', subject: 'Hello there', body: 'a+b' });
+    expect(describeActionUrl(url)).toBe('a@b.c\nHello there\na+b');
   });
 });
