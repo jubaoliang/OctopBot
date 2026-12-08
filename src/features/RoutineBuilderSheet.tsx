@@ -187,7 +187,9 @@ export function RoutineBuilderSheet(props: RoutineBuilderSheetProps) {
   const canSubmit = editing ? canSave : canCreate;
 
   // Typed input is not thrown away by a stray scrim tap, swipe or back press.
-  const dirty = editing ? editPatch !== null : hasRoutineDraft(prompt, customExpr);
+  // Only while open: edit mode keeps its fields during the exit slide, and a
+  // tap on the fading scrim must not ask again.
+  const dirty = visible && (editing ? editPatch !== null : hasRoutineDraft(prompt, customExpr));
   const confirmDiscard = () => {
     Alert.alert(
       editing ? strings.automation.discardChangesTitle : strings.automation.discardTitle,
