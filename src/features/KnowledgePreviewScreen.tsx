@@ -16,7 +16,7 @@ import {
   type TransitionAwareNavigation,
 } from '@/features/use-transition-gate';
 import { useI18n } from '@/i18n/I18nProvider';
-import { layout, typeScale, useTokens, useReadableGutters } from '@/theme';
+import { layout, useTokens, useReadableGutters } from '@/theme';
 import { isMarkdownFileName } from '@/utils/knowledge-tree';
 import { firstRouteParam } from '@/utils/route-params';
 
