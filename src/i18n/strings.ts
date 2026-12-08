@@ -47,6 +47,8 @@ const zh = {
   },
   chat: {
     agentName: '通用助手',
+    speakerYou: '你',
+    speakerAssistant: '助手',
     demoThreadTitle: '帮我打开腾讯云官网',
     processSummary: (tools: number, thinking: number) => {
       const parts: string[] = [];
@@ -65,10 +67,14 @@ const zh = {
     disconnected: '连接已断开',
     reconnect: '重新连接',
     replying: '正在回复',
+    replyFinished: '回复完成',
     newThread: '新对话',
     jumpToLatest: '回到最新消息',
     sendFailed: '发送失败',
     retrySend: '重试',
+    historyFailed: '无法加载这段对话',
+    historyFailedHint: '请检查网络后重试',
+    historyRetry: '重试',
     queued: '排队中',
     queuedCancel: '取消这条消息',
     queuePlaceholder: '回复结束后发送',
@@ -538,6 +544,8 @@ const en: Dict = {
   },
   chat: {
     agentName: 'General assistant',
+    speakerYou: 'You',
+    speakerAssistant: 'Assistant',
     demoThreadTitle: 'Open the Tencent Cloud site',
     processSummary: (tools: number, thinking: number) => {
       const parts: string[] = [];
@@ -556,10 +564,14 @@ const en: Dict = {
     disconnected: 'Disconnected',
     reconnect: 'Reconnect',
     replying: 'Replying',
+    replyFinished: 'Reply finished',
     newThread: 'New chat',
     jumpToLatest: 'Jump to latest',
     sendFailed: 'Could not send',
     retrySend: 'Retry',
+    historyFailed: 'Could not load this conversation',
+    historyFailedHint: 'Check the connection and try again',
+    historyRetry: 'Try again',
     queued: 'Queued',
     queuedCancel: 'Cancel queued message',
     queuePlaceholder: 'Sends when the reply ends',

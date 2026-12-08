@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   AppState,
   FlatList,
@@ -28,7 +29,7 @@ import Animated, {
   FadeOutDown,
   useReducedMotion,
 } from 'react-native-reanimated';
-import { ArrowUp, Check, ChevronDown, Copy, RefreshCw } from 'lucide-react-native';
+import { ArrowUp, Check, ChevronDown, CircleAlert, Copy, RefreshCw } from 'lucide-react-native';
 import Markdown, { MarkdownIt } from 'react-native-markdown-display';
 
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
@@ -42,11 +43,12 @@ import {
   type FileAccess,
   type ViewerImage,
 } from '@/components/ChatFiles';
-import { ProcessCard, UserBubble, type BubbleImage } from '@/components/ChatPieces';
+import { ProcessCard, SpeakerLabel, UserBubble, type BubbleImage } from '@/components/ChatPieces';
 import { ImageViewer } from '@/components/ImageViewer';
 import { CodeFence, InlineCode } from '@/components/MarkdownCode';
 import { MarkdownTable } from '@/components/MarkdownTable';
 import { IconButton } from '@/components/IconButton';
+import { EmptyState } from '@/components/ListStates';
 import { PressableScale } from '@/components/PressableScale';
 import { TypingDots } from '@/components/TypingDots';
 import { mediaPreviewPath } from '@/core/api/attachments';
@@ -69,6 +71,7 @@ import {
 } from '@/core/chat/steer';
 import { chatSocketProbe } from '@/core/chat/handshake-probe';
 import { emptyProcessCounts } from '@/core/chat/process-counts';
+import { streamStalled } from '@/core/chat/stream-stall';
 import {
   chatFileFromFrame,
   chatFileFromUserAttachment,
@@ -95,6 +98,7 @@ import { takeChatHandoff } from '@/features/chat-handoff';
 import { useImageAttachments } from '@/features/useImageAttachments';
 import { useTransitionGate, type TransitionAwareNavigation } from '@/features/use-transition-gate';
 import { useI18n } from '@/i18n/I18nProvider';
+import { announce } from '@/platform/announce';
 import { copyText } from '@/platform/clipboard';
 import { haptics } from '@/platform/haptics';
 import { KeyboardInsetView } from '@/platform/keyboard';
@@ -173,7 +177,8 @@ export default function ThreadScreen() {
   const { tokens } = useTheme();
   const { t: strings } = useI18n();
   const reduceMotion = useReducedMotion();
-  const { setActiveChat, clearActiveChatIf, markThreadRead, openDrawer } = useAppShell();
+  const { setActiveChat, clearActiveChatIf, markThreadRead, openDrawer, drawerGroups } =
+    useAppShell();
   const { clearLiveUnread, notifyReply, askPermissionInContext } = useNotifications();
   const deviceTools = useDeviceTools();
   const router = useRouter();
@@ -275,6 +280,18 @@ export default function ThreadScreen() {
     }
   }, [deviceTools.pending, chat.threadId, chat.hitl]);
   const [connection, setConnection] = useState<ChatConnectionStatus>('idle');
+  // Loading an existing thread's history over HTTP. Kept apart from the
+  // socket status: a failed fetch says nothing about the live connection.
+  const [historyStatus, setHistoryStatus] = useState<'idle' | 'loading' | 'failed'>('idle');
+  // A history replay lands at the end at once; only later growth (a reply
+  // streaming in) scrolls with animation.
+  const instantScrollRef = useRef(false);
+  // Screen-reader announcements only speak for the thread on screen.
+  const focusedRef = useRef(false);
+  // While a reply streams, a pause in tokens (a tool run) shows the dots again.
+  const lastTokenAtRef = useRef(0);
+  const [stalled, setStalled] = useState(false);
+  const stalledRef = useRef(false);
   // Drives the jump-to-latest control; `nearBottomRef` carries the same
   // fact to autoscroll, which must not read state from a stale render.
   const [atBottom, setAtBottom] = useState(true);
@@ -495,6 +512,25 @@ export default function ThreadScreen() {
     };
   }, [flushTokens]);
 
+  // While a reply streams, watch for a pause in tokens.
+  useEffect(() => {
+    if (!chat.streaming) {
+      return undefined;
+    }
+    const timer = setInterval(() => {
+      const next = streamStalled(true, lastTokenAtRef.current, Date.now());
+      if (next !== stalledRef.current) {
+        stalledRef.current = next;
+        setStalled(next);
+      }
+    }, TOKEN_FLUSH_MS);
+    return () => {
+      clearInterval(timer);
+      stalledRef.current = false;
+      setStalled(false);
+    };
+  }, [chat.streaming]);
+
   // Unmount: drop the stop watchdog and abandon any in-flight HITL resume.
   useEffect(
     () => () => {
@@ -534,6 +570,9 @@ export default function ThreadScreen() {
   const streamingRef = useRef(chat.streaming);
   useEffect(() => {
     streamingRef.current = chat.streaming;
+    if (chat.streaming) {
+      instantScrollRef.current = false;
+    }
   }, [chat.streaming]);
 
   const handleFrame = useCallback(
@@ -553,12 +592,21 @@ export default function ThreadScreen() {
         const finished = frame.failed !== true && frame.hitl_paused !== true;
         const text = replyTextRef.current;
         replyTextRef.current = '';
-        if (finished && text.trim() && AppState.currentState !== 'active') {
-          notifyReply(agentId, threadRef.current ?? '', text, replyTitleRef.current);
+        if (finished && text.trim()) {
+          if (AppState.currentState !== 'active') {
+            notifyReply(agentId, threadRef.current ?? '', text, replyTitleRef.current);
+          } else if (focusedRef.current) {
+            announce(stringsRef.current.chat.replyFinished);
+          }
         }
       }
       if (frame.type === 'token') {
         if (!foreign && typeof frame.content === 'string') {
+          lastTokenAtRef.current = Date.now();
+          if (stalledRef.current) {
+            stalledRef.current = false;
+            setStalled(false);
+          }
           pendingTokensRef.current += frame.content;
           replyTextRef.current = (replyTextRef.current + frame.content).slice(-4096);
           // First token still marks busy; later tokens only buffer text.
@@ -707,6 +755,7 @@ export default function ThreadScreen() {
         const threadId = existingThreadId;
         void threads.rebind(agentId, threadId).catch(() => undefined);
         dispatch({ type: 'threadReady', threadId });
+        setHistoryStatus('loading');
         // The snapshot must be taken at (or after) settle: subscribing
         // happens right after the fetch below, so history then covers
         // everything streamed during the push. waitSettled resolves
@@ -718,10 +767,20 @@ export default function ThreadScreen() {
           // Quick back during the gate: skip the now-pointless request.
           return null;
         }
-        const page = await threads.history(agentId, threadId, { limit: 50 });
+        let page: Awaited<ReturnType<ThreadsApi['history']>>;
+        try {
+          page = await threads.history(agentId, threadId, { limit: 50 });
+        } catch (error) {
+          if (!disposed) {
+            setHistoryStatus('failed');
+          }
+          throw error;
+        }
         if (disposed) {
           return null;
         }
+        setHistoryStatus('idle');
+        instantScrollRef.current = true;
         const replay = turnsFromHistory(agentId, page.messages);
         const counts = processCountsFromHistory(page.messages);
         dispatch({
@@ -824,6 +883,7 @@ export default function ThreadScreen() {
         retryText: text,
         retryAttachments: attachments,
       });
+      announce(stringsRef.current.chat.sendFailed);
     };
 
     if (autoText !== null) {
@@ -892,12 +952,14 @@ export default function ThreadScreen() {
   // plus the read path when RETURNING to a thread.
   useFocusEffect(
     useCallback(() => {
+      focusedRef.current = true;
       const threadId = threadRef.current;
       if (threadId) {
         setActiveChat({ agentId, threadId });
       }
       ackThreadRead();
       return () => {
+        focusedRef.current = false;
         const id = threadRef.current;
         if (id) {
           clearActiveChatIf({ agentId, threadId: id });
@@ -933,24 +995,29 @@ export default function ThreadScreen() {
     }
   };
 
-  const scrollToBottom = useCallback((animated = true, knownHeight?: number) => {
-    nearBottomRef.current = true;
-    setAtBottom(true);
-    if (scrollEndTimerRef.current !== null) {
-      clearTimeout(scrollEndTimerRef.current);
-    }
-    scrollEndTimerRef.current = setTimeout(() => {
-      scrollEndTimerRef.current = null;
-    }, 450);
-    const target = knownHeight ?? contentHeightRef.current;
-    if (target > 0) {
-      scrollRef.current?.scrollToOffset({ offset: target, animated });
-    } else {
-      scrollRef.current?.scrollToEnd({ animated });
-    }
-  }, []);
+  const scrollToBottom = useCallback(
+    (animated = true, knownHeight?: number) => {
+      nearBottomRef.current = true;
+      setAtBottom(true);
+      if (scrollEndTimerRef.current !== null) {
+        clearTimeout(scrollEndTimerRef.current);
+      }
+      scrollEndTimerRef.current = setTimeout(() => {
+        scrollEndTimerRef.current = null;
+      }, 450);
+      const target = knownHeight ?? contentHeightRef.current;
+      const move = animated && !reduceMotion;
+      if (target > 0) {
+        scrollRef.current?.scrollToOffset({ offset: target, animated: move });
+      } else {
+        scrollRef.current?.scrollToEnd({ animated: move });
+      }
+    },
+    [reduceMotion],
+  );
 
   const send = (text: string, attachments?: TurnAttachment[]) => {
+    instantScrollRef.current = false;
     nearBottomRef.current = true;
     setAtBottom(true);
     dispatch({ type: 'userSend', text, attachments });
@@ -985,6 +1052,7 @@ export default function ThreadScreen() {
         retryText: text,
         retryAttachments: attachments,
       });
+      announce(stringsRef.current.chat.sendFailed);
       // The rest of the queue waits until the socket is back, instead of
       // failing one draft after another into a dead link.
       dispatchQueue({ type: 'deliveryFailed' });
@@ -1010,6 +1078,7 @@ export default function ThreadScreen() {
       stopTimerRef.current = null;
       if (chatRef.current.stopRequested) {
         dispatch({ type: 'stopTimedOut', message: stringsRef.current.chat.stopTimedOut });
+        announce(stringsRef.current.chat.stopTimedOut);
         // The reply is released locally; the server may still hold the turn.
         // Ask again so an inactive turn_status can release the queue.
         dispatchQueue({ type: 'turnAbandoned' });
@@ -1385,6 +1454,7 @@ export default function ThreadScreen() {
   };
 
   const onScrollBeginDrag = () => {
+    instantScrollRef.current = false;
     if (scrollEndTimerRef.current !== null) {
       clearTimeout(scrollEndTimerRef.current);
       scrollEndTimerRef.current = null;
@@ -1403,6 +1473,11 @@ export default function ThreadScreen() {
   const jumpToLatest = () => {
     haptics.impact('light');
     scrollToBottom(true);
+  };
+
+  const retryHistory = () => {
+    haptics.impact('light');
+    void ensureThreadRef.current?.();
   };
 
   const lastTurn = chat.turns.length > 0 ? chat.turns[chat.turns.length - 1] : null;
@@ -1451,8 +1526,14 @@ export default function ThreadScreen() {
       ? { tools: traceTools, thinking: traceThinking }
       : { tools: chat.process.tools, thinking: chat.process.thinking };
   const processVisible = processCounts.tools + processCounts.thinking > 0;
+  // Before the first token, or when text has streamed but then gone quiet
+  // (a tool run after the opening sentence) — either way work is in progress.
   const showTyping =
-    chat.streaming && (lastTurn === null || lastTurn.kind === 'user' || lastTurn.kind === 'hitl');
+    chat.streaming &&
+    (lastTurn === null ||
+      lastTurn.kind === 'user' ||
+      lastTurn.kind === 'hitl' ||
+      (lastTurn.kind === 'assistant' && stalled));
   // Once an answer or HITL card exists, the process row belongs at the start
   // of that turn; while still streaming before text arrives, the footer shows it.
   const processInFooter =
@@ -1480,11 +1561,17 @@ export default function ThreadScreen() {
       </View>
     ) : null;
 
+  // Screen readers name the speaker of each answer; the expert's own name
+  // when the drawer already knows it.
+  const speakerName =
+    drawerGroups.find(group => group.agentId === agentId)?.name ?? strings.chat.speakerAssistant;
+
   const renderTurn = ({ item, index }: { item: ChatTurn; index: number }) => {
     switch (item.kind) {
       case 'user':
         return (
           <UserTurnItem
+            speakerLabel={strings.chat.speakerYou}
             text={item.text}
             attachments={item.attachments}
             agentId={agentId}
@@ -1550,6 +1637,7 @@ export default function ThreadScreen() {
         const prompt = isLast ? promptBefore(chat.turns, index) : null;
         return (
           <AssistantTurnItem
+            speaker={speakerName}
             text={item.text}
             streaming={chat.streaming && isLast}
             mdStyles={mdStyles}
@@ -1588,6 +1676,28 @@ export default function ThreadScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connection, connectionIssue]);
 
+  // A quick load never flashes a spinner; a slow one shows that it is working.
+  const historyLoadingVisible = useDelayedFlag(historyStatus === 'loading', 300);
+  const listEmpty =
+    historyStatus === 'failed' ? (
+      <EmptyState
+        title={strings.chat.historyFailed}
+        hint={strings.chat.historyFailedHint}
+        action={{
+          label: strings.chat.historyRetry,
+          onPress: retryHistory,
+          testID: 'chat-history-retry',
+        }}
+      />
+    ) : historyLoadingVisible ? (
+      <View style={styles.historyLoading}>
+        <ActivityIndicator
+          color={tokens.textSecondary}
+          accessibilityLabel={strings.common.loading}
+        />
+      </View>
+    ) : undefined;
+
   return (
     <View style={[styles.screen, { backgroundColor: tokens.bg }]}>
       <SafeAreaView edges={TOP_EDGES} style={styles.safe}>
@@ -1621,13 +1731,21 @@ export default function ThreadScreen() {
               renderItem={renderTurn}
               ItemSeparatorComponent={TurnSeparator}
               ListFooterComponent={footer ?? undefined}
+              ListEmptyComponent={listEmpty}
               onScroll={onScroll}
               onScrollBeginDrag={onScrollBeginDrag}
               scrollEventThrottle={16}
               onContentSizeChange={(_width, height) => {
                 contentHeightRef.current = height;
                 if (nearBottomRef.current) {
-                  scrollToBottom(true, height);
+                  scrollToBottom(!instantScrollRef.current, height);
+                }
+              }}
+              // The keyboard or a taller composer shortens the list without
+              // changing its content; keep the newest line in view.
+              onLayout={() => {
+                if (nearBottomRef.current && contentHeightRef.current > 0) {
+                  scrollRef.current?.scrollToEnd({ animated: false });
                 }
               }}
               style={styles.scroll}
@@ -1752,6 +1870,7 @@ function promptBefore(
 // Completed turns keep their object identity across flushes, so these
 // memoized items skip re-rendering while the streaming tail updates.
 const UserTurnItem = memo(function UserTurnItem({
+  speakerLabel,
   text,
   attachments,
   agentId,
@@ -1760,6 +1879,7 @@ const UserTurnItem = memo(function UserTurnItem({
   withdrawLabel,
   onWithdraw,
 }: {
+  speakerLabel: string;
   text: string;
   attachments?: TurnAttachment[];
   agentId: string;
@@ -1817,8 +1937,11 @@ const UserTurnItem = memo(function UserTurnItem({
           images={images.length > 0 ? images : undefined}
           attachmentNames={names.length > 0 ? names : undefined}
           onPressImage={onOpenImage}
+          speakerLabel={speakerLabel}
         />
-      ) : null}
+      ) : (
+        <SpeakerLabel label={speakerLabel} />
+      )}
       {access && files.length > 0 ? (
         <View style={styles.userFiles}>
           {files.map(file => (
@@ -1842,6 +1965,7 @@ const UserTurnItem = memo(function UserTurnItem({
 });
 
 const AssistantTurnItem = memo(function AssistantTurnItem({
+  speaker,
   text,
   streaming,
   mdStyles,
@@ -1854,6 +1978,8 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
   fileAccess,
   onOpenImage,
 }: {
+  /** Who answers, read first by screen readers; links inside stay reachable. */
+  speaker: string;
   text: string;
   streaming: boolean;
   mdStyles: Record<string, object>;
@@ -1896,6 +2022,7 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
 
   return (
     <View style={styles.assistantBlock}>
+      <SpeakerLabel label={speaker} header />
       {process ? (
         <ProcessCard
           tools={process.tools}
@@ -1957,17 +2084,21 @@ const ErrorTurnItem = memo(function ErrorTurnItem({
   const { tokens } = useTheme();
   return (
     <View
-      style={[
-        styles.errorCard,
-        { backgroundColor: tokens.overlaySubtle, borderColor: tokens.borderSubtle },
-      ]}
+      accessibilityLiveRegion="polite"
+      style={[styles.errorCard, { backgroundColor: tokens.dangerSoft, borderColor: tokens.danger }]}
     >
-      <Text style={[styles.errorText, { color: tokens.textSecondary }]}>{text}</Text>
+      <View style={styles.errorRow}>
+        <CircleAlert size={18} color={tokens.danger} />
+        <Text style={[styles.errorText, { color: tokens.textPrimary }]}>{text}</Text>
+      </View>
       {onRetry ? (
         <PressableScale
           accessibilityRole="button"
           testID="chat-retry-send"
-          onPress={onRetry}
+          onPress={() => {
+            haptics.impact('light');
+            onRetry();
+          }}
           style={[styles.errorAction, { backgroundColor: tokens.surface }]}
         >
           <Text style={[styles.errorActionLabel, { color: tokens.textPrimary }]}>{retryLabel}</Text>
@@ -2539,6 +2670,7 @@ const styles = StyleSheet.create({
     paddingBottom: 24,
   },
   turnSeparator: { height: 20 },
+  historyLoading: { alignItems: 'center', paddingTop: 96 },
   footer: { gap: 20, marginTop: 20 },
   aiCaption: { ...typeScale.caption1, textAlign: 'center', paddingTop: 4 },
   assistantBlock: {
@@ -2581,7 +2713,8 @@ const styles = StyleSheet.create({
     ...continuousCorners,
     borderWidth: StyleSheet.hairlineWidth,
   },
-  errorText: { ...typeScale.subheadline },
+  errorRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  errorText: { ...typeScale.subheadline, flex: 1 },
   reconnectBar: {
     flexDirection: 'row',
     alignItems: 'center',
