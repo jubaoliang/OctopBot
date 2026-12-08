@@ -20,7 +20,7 @@ import {
 } from '@/theme';
 
 /**
- * 我的 — account hub: profile header, change password, entry to Settings,
+ * 我的 — account hub: profile header, change password, token usage, entry to Settings,
  * sign-out. App preferences live on the Settings screen (drawer + this
  * Settings row). The profile block carries who is signed in and to which
  * server, so the account rows below never have to repeat it.
@@ -85,6 +85,12 @@ export default function MeScreen() {
               disclosure
               testID="me-change-password"
               onPress={() => router.push('/change-password')}
+            />
+            <SettingsRow
+              title={strings.usage.title}
+              disclosure
+              testID="me-usage"
+              onPress={() => router.push('/usage')}
             />
             <SettingsRow
               title={strings.me.settings}
