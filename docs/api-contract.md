@@ -25,7 +25,7 @@ Pinned server version: **Octop 1.0.3b4** (upstream `TencentCloud/Octop`, `develo
 | GET    | `/api/auth/captcha`         | `{provider, site_key?}` — check before login; include `captcha_token` if configured.                                                                                                                                                                                |
 | POST   | `/api/auth/change-password` | `{old_password, new_password}` → 204 + `X-Octop-Access-Token`.                                                                                                                                                                                                      |
 
-Setup flow (`/api/setup/*`) exists for first-run bootstrap; the mobile app targets already-initialized instances and surfaces `SETUP_REQUIRED` (409 / 503 `{"setup_required":true}`) as "open the web console first".
+Setup flow (`/api/setup/*`) exists for first-run bootstrap; the mobile app targets already-initialized instances and surfaces `SETUP_REQUIRED` (409 / 503 `{"setup_required":true}`) as "open the web console first". `/api/health` stays open while no user exists, so setup only shows up at login. A 503 without that body (a proxy outage) is not setup.
 
 Session restore: on launch the app checks a stored token with `GET /api/auth/me`. Only 401 (`AUTH_FAILED` / `TOKEN_EXPIRED`) or 403 `USER_DISABLED` (also returned when the account no longer exists) ends the session; network errors, timeouts and 5xx keep it, using the profile cached from the last successful `/me` or login, and the check is retried in the background.
 
@@ -163,7 +163,7 @@ Derived from upstream `develop` on 2026-11-12, after the 1.0.3b4 pin; a server w
 
 ## Error codes (mobile-relevant)
 
-`AUTH_FAILED`/`TOKEN_EXPIRED` 401 · `FORBIDDEN` 403 · `NOT_FOUND`/`AGENT_NOT_FOUND`/`KNOWLEDGE_NOT_FOUND` 404 · `SETUP_REQUIRED` 409 · `THREAD_TURN_ACTIVE` 409 (delete while streaming) · `LOGIN_LOCKED` 423 · `MFA_INVALID` · `KNOWLEDGE_DOC_TOO_LARGE` (details `max_mb`) · `KNOWLEDGE_NAME_TAKEN`.
+`AUTH_FAILED`/`TOKEN_EXPIRED` 401 · `FORBIDDEN` 403 · `NOT_FOUND`/`AGENT_NOT_FOUND`/`KNOWLEDGE_NOT_FOUND` 404 · `SETUP_REQUIRED` 409 · `THREAD_TURN_ACTIVE` 409 (delete while streaming) · `LOGIN_LOCKED` 429 (details `retry_after_seconds`, `minutes`) · `USER_DISABLED` 403 · `CAPTCHA_REQUIRED`/`CAPTCHA_FAILED` 400 · `PASSWORD_TOO_WEAK` (min 8 chars, letters and digits, not a common password) / `PASSWORD_SAME_AS_OLD` / `PASSWORD_NOT_SET` (directory / SSO account) 400 on change-password · `MFA_INVALID` · `KNOWLEDGE_DOC_TOO_LARGE` (details `max_mb`) · `KNOWLEDGE_NAME_TAKEN`.
 
 ## Voice (STT)
 
