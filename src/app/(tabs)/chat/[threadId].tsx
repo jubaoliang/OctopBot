@@ -883,7 +883,9 @@ export default function ThreadScreen() {
         retryText: text,
         retryAttachments: attachments,
       });
-      announce(stringsRef.current.chat.sendFailed);
+      if (focusedRef.current) {
+        announce(stringsRef.current.chat.sendFailed);
+      }
     };
 
     if (autoText !== null) {
@@ -1052,7 +1054,9 @@ export default function ThreadScreen() {
         retryText: text,
         retryAttachments: attachments,
       });
-      announce(stringsRef.current.chat.sendFailed);
+      if (focusedRef.current) {
+        announce(stringsRef.current.chat.sendFailed);
+      }
       // The rest of the queue waits until the socket is back, instead of
       // failing one draft after another into a dead link.
       dispatchQueue({ type: 'deliveryFailed' });
@@ -1078,7 +1082,9 @@ export default function ThreadScreen() {
       stopTimerRef.current = null;
       if (chatRef.current.stopRequested) {
         dispatch({ type: 'stopTimedOut', message: stringsRef.current.chat.stopTimedOut });
-        announce(stringsRef.current.chat.stopTimedOut);
+        if (focusedRef.current) {
+          announce(stringsRef.current.chat.stopTimedOut);
+        }
         // The reply is released locally; the server may still hold the turn.
         // Ask again so an inactive turn_status can release the queue.
         dispatchQueue({ type: 'turnAbandoned' });
