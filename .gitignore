@@ -10,6 +10,12 @@ expo-env.d.ts
 # Native builds
 ios/
 android/
+# Local Expo modules keep their native sources in git.
+!modules/*/ios/
+!modules/*/android/
+modules/*/android/build/
+modules/*/android/.gradle/
+modules/*/android/.cxx/
 *.orig.*
 
 # ZCode session artifacts
