@@ -165,7 +165,7 @@ export default function ThreadScreen() {
   // Message text follows the reader's size choice; Dynamic Type stacks on top.
   const textScale = chatTextScale(chatPreferences.textSize);
   const reduceMotion = useReducedMotion();
-  const { setActiveChat, clearActiveChatIf, markThreadRead, openDrawer } = useAppShell();
+  const { setActiveChat, clearActiveChatIf, markThreadRead, openDrawer, drawerGroups } = useAppShell();
   const { clearLiveUnread, notifyReply, askPermissionInContext } = useNotifications();
   const deviceTools = useDeviceTools();
   const router = useRouter();
@@ -1405,7 +1405,7 @@ export default function ThreadScreen() {
       <View style={styles.historyLoading} testID="thread-history-loading">
         <ActivityIndicator color={tokens.textSecondary} />
       </View>
-    ) : null;
+    ) : undefined;
 
   return (
     <View style={[styles.screen, { backgroundColor: tokens.bg }]}>
