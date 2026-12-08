@@ -65,7 +65,6 @@ import {
   olderHistoryRows,
   replayTurnsFromHistory,
 } from '@/core/chat/history-paging';
-import { emptyProcessCounts } from '@/core/chat/process-counts';
 import { stepsFromHistory, type ProcessStep } from '@/core/chat/process-steps';
 import {
   endsStopWait,

@@ -82,6 +82,8 @@ const zh = {
     historyFailed: '无法加载这段对话',
     historyFailedHint: '请检查网络后重试',
     historyRetry: '重试',
+    showEarlier: '显示更早的消息',
+    loadingEarlier: '正在加载更早的消息',
     queued: '排队中',
     queuedCancel: '取消这条消息',
     queuePlaceholder: '回复结束后发送',
