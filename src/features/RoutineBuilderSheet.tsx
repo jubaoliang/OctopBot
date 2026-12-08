@@ -554,6 +554,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginTop: 8,
   },
+  createDisabled: {
+    opacity: 0.45,
+  },
   createLabel: {
     ...typeScale.body,
     fontWeight: '600',
