@@ -179,12 +179,15 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
   }, [storage]);
 
   // The last account that signed in to this server is prefilled, and the
-  // password field takes focus; otherwise the username field does.
+  // password field takes focus; otherwise the username field does. Prefill
+  // runs once per server, so coming back from the second-factor step keeps
+  // the username the user typed.
+  const prefilledUrlRef = useRef<string | null>(null);
   useEffect(() => {
     if (step !== 'credentials') {
       return;
     }
-    if (!storage) {
+    if (!storage || prefilledUrlRef.current === url) {
       usernameRef.current?.focus();
       return;
     }
@@ -196,6 +199,7 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
         if (cancelled) {
           return;
         }
+        prefilledUrlRef.current = url;
         if (stored) {
           setUsername(stored);
           passwordRef.current?.focus();

@@ -23,15 +23,29 @@ describe('classifyHealthFailure', () => {
     );
   });
 
-  it('treats any 4xx answer as another service', () => {
+  it('treats a bare 404 or 405 as another service', () => {
     expect(classifyHealthFailure(new OctopApiError(404, 'HTTP_ERROR', 'HTTP 404'))).toBe(
-      'not_octop',
-    );
-    expect(classifyHealthFailure(new OctopApiError(401, 'HTTP_ERROR', 'HTTP 401'))).toBe(
       'not_octop',
     );
     expect(classifyHealthFailure(new OctopApiError(405, 'HTTP_ERROR', 'HTTP 405'))).toBe(
       'not_octop',
+    );
+  });
+
+  it('never calls a gateway auth wall or rate limit "not Octop"', () => {
+    for (const status of [401, 403, 407, 429]) {
+      expect(classifyHealthFailure(new OctopApiError(status, 'HTTP_ERROR', `HTTP ${status}`))).toBe(
+        'server_error',
+      );
+    }
+  });
+
+  it('never calls an Octop error envelope "not Octop"', () => {
+    expect(classifyHealthFailure(new OctopApiError(409, 'SETUP_REQUIRED', 'setup'))).toBe(
+      'server_error',
+    );
+    expect(classifyHealthFailure(new OctopApiError(401, 'AUTH_FAILED', 'auth'))).toBe(
+      'server_error',
     );
   });
 
