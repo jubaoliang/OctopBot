@@ -10,11 +10,14 @@ import { EmptyState, SkeletonList } from '@/components/ListStates';
 import { SettingsRow, SettingsSection } from '@/components/Settings';
 import { AgentsApi } from '@/core/api/agents';
 import type { AgentSummary } from '@/core/api/types';
+import { hasOwnVoice, voiceFor } from '@/core/voice-call/settings';
+import { findVoice } from '@/core/voice-call/voices';
 import { useAuth } from '@/features/auth';
 import { requestChatHomeAgent } from '@/features/chat-entry';
 import { writeLastAgentId } from '@/features/last-agent-store';
 import { ProactiveCareSection } from '@/features/ProactiveCareSection';
 import { useAgentRuntime } from '@/features/useAgentRuntime';
+import { useVoiceCallSettings } from '@/features/voice-call-settings-context';
 import {
   useGatedLoad,
   useTransitionGate,
@@ -24,6 +27,7 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { useTabBarFootprint } from '@/platform/tab-bar';
+import { voiceCallAudioSupported } from '@/platform/voice-call-audio';
 import { layout, typeScale, useTokens } from '@/theme';
 import { firstRouteParam } from '@/utils/route-params';
 
@@ -34,7 +38,8 @@ import { firstRouteParam } from '@/utils/route-params';
  */
 export function ExpertDetailScreen() {
   const tokens = useTokens();
-  const { t: strings } = useI18n();
+  const { t: strings, locale } = useI18n();
+  const callSettings = useVoiceCallSettings();
   const { httpClient, user, ready } = useAuth();
   const router = useRouter();
   const navigation = useNavigation<TransitionAwareNavigation>();
@@ -184,10 +189,30 @@ export function ExpertDetailScreen() {
                 <SettingsRow
                   title={strings.expertDetail.chat}
                   disclosure
-                  last
+                  last={!voiceCallAudioSupported}
                   onPress={openChat}
                   testID="expert-detail-chat"
                 />
+                {voiceCallAudioSupported ? (
+                  <SettingsRow
+                    title={strings.call.voice}
+                    value={
+                      hasOwnVoice(callSettings.prefs, agent.agent_id)
+                        ? (findVoice(voiceFor(callSettings.prefs, agent.agent_id))?.name[locale] ??
+                          '')
+                        : strings.call.voiceFollowDefault
+                    }
+                    disclosure
+                    last
+                    onPress={() =>
+                      router.push({
+                        pathname: '/voice-call/voice',
+                        params: { agent: agent.agent_id },
+                      })
+                    }
+                    testID="expert-detail-call-voice"
+                  />
+                ) : null}
               </SettingsSection>
 
               {runtime.canManage ? <ProactiveCareSection agentId={agent.agent_id} /> : null}

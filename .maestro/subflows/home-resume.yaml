@@ -5,7 +5,7 @@ appId: com.tencent.octopbot
 ---
 - extendedWaitUntil:
     visible:
-      id: 'tab-chat'
+      id: 'header-menu'
     timeout: 180000
 - runFlow:
     when:
@@ -13,7 +13,9 @@ appId: com.tencent.octopbot
         id: 'select-expert'
     commands:
       - tapOn:
-          id: 'tab-chat'
+          id: 'header-menu'
+      - tapOn:
+          id: 'drawer-chat'
 - extendedWaitUntil:
     visible:
       id: 'select-expert'

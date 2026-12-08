@@ -11,10 +11,12 @@ appId: com.tencent.octopbot
     timeout: 180000
 - extendedWaitUntil:
     visible:
-      id: 'composer-option-mode'
+      id: 'composer-attach'
     timeout: 30000
 - tapOn:
-    id: 'composer-option-mode'
+    id: 'composer-attach'
+- tapOn:
+    text: '对话模式|Conversation mode'
 - extendedWaitUntil:
     visible:
       id: 'mode-sheet'
@@ -47,7 +49,9 @@ appId: com.tencent.octopbot
       - tapOn:
           id: 'plan-keep-editing'
 - tapOn:
-    id: 'composer-option-mode'
+    id: 'composer-attach'
+- tapOn:
+    text: '对话模式|Conversation mode'
 - extendedWaitUntil:
     visible:
       id: 'mode-sheet'

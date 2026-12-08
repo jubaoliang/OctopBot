@@ -32,7 +32,7 @@ _Preview images are design frames; real-app screenshots land as the UI passes fi
 | History    | Threads grouped per expert in the drawer; opening one replays it in place                                                    |
 | Automation | Cron jobs per expert with instant enable/disable toggles                                                                     |
 | Theming    | Light/dark + accent palettes; the default is the design language: monochrome ink                                             |
-| Platform   | Liquid Glass tab bar on iOS 26+, Material navigation on Android, safe-area aware everywhere                                  |
+| Platform   | Drawer navigation (no tab bar), native iOS menus and headers, safe-area aware everywhere                                     |
 | i18n       | Full Chinese and English UI                                                                                                  |
 
 ## 🧭 Roadmap
@@ -97,7 +97,7 @@ Local `android/` trees from `expo prebuild` still default release to the debug k
 ```
 src/
   app/          # expo-router screens
-  components/   # shared UI (glass tab bar, drawer, markdown turns, avatars)
+  components/   # shared UI (drawer, markdown turns, avatars)
   core/         # pure TS: API clients, chat WebSocket, contract types
   features/     # auth, app shell
   platform/     # per-platform capability wrappers (glass, secure storage)

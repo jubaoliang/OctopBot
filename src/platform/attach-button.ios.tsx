@@ -1,20 +1,22 @@
-import { Button, Host, Image, Menu } from '@expo/ui/swift-ui';
+import { Button, Host, Image, Menu, Section, Text } from '@expo/ui/swift-ui';
 import { accessibilityLabel, disabled, padding } from '@expo/ui/swift-ui/modifiers';
+import type { SFSymbol } from 'sf-symbols-typescript';
 
 import { useI18n } from '@/i18n/I18nProvider';
 import type { AttachButtonProps } from '@/platform/attach-button.types';
 import { useTheme } from '@/theme';
 
 /**
- * iOS attach control: a system menu, not a sheet of our own.
+ * iOS "+" control: a system menu, not a sheet of our own.
  *
  * A menu is what the HIG asks for when the choices belong to one control —
  * it opens anchored to "+", leaves the conversation visible, and carries the
  * system's own animation, blur, haptics, Dynamic Type and dismissal. The
- * trigger stays the composer's grey "+", drawn by SF Symbols at the size and
- * colour the composer uses.
+ * attach sources come first; the conversation settings (mode, model,
+ * knowledge) follow in their own section, each with its current value as the
+ * item's subtitle.
  */
-export function AttachButton({ onPick, disabled: isDisabled }: AttachButtonProps) {
+export function AttachButton({ onPick, settings, disabled: isDisabled }: AttachButtonProps) {
   const { tokens: t, resolvedMode } = useTheme();
   const { t: strings } = useI18n();
 
@@ -33,9 +35,40 @@ export function AttachButton({ onPick, disabled: isDisabled }: AttachButtonProps
         }
         modifiers={[accessibilityLabel(strings.a11y.attach), disabled(Boolean(isDisabled))]}
       >
-        <Button label={strings.attachments.library} onPress={() => onPick('library')} />
-        <Button label={strings.attachments.camera} onPress={() => onPick('camera')} />
-        <Button label={strings.attachments.files} onPress={() => onPick('files')} />
+        {onPick ? (
+          <Section>
+            <Button
+              label={strings.attachments.library}
+              systemImage="photo.on.rectangle"
+              onPress={() => onPick('library')}
+            />
+            <Button
+              label={strings.attachments.camera}
+              systemImage="camera"
+              onPress={() => onPick('camera')}
+            />
+            <Button
+              label={strings.attachments.files}
+              systemImage="folder"
+              onPress={() => onPick('files')}
+            />
+          </Section>
+        ) : null}
+        {settings && settings.length > 0 ? (
+          <Section>
+            {settings.map(item => (
+              <Button
+                key={item.id}
+                onPress={item.onPress}
+                modifiers={[accessibilityLabel(item.accessibilityLabel)]}
+              >
+                <Image systemName={item.symbol as SFSymbol} />
+                <Text>{item.label}</Text>
+                <Text>{item.value}</Text>
+              </Button>
+            ))}
+          </Section>
+        ) : null}
       </Menu>
     </Host>
   );

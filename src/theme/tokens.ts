@@ -82,6 +82,13 @@ export interface ThemeTokens {
   /** Glyphs over a photo, and the dimmed disc behind them. */
   mediaControl: string;
   mediaControlFill: string;
+  /** Voice call: the hang-up disc (system red in both modes) and its glyph. */
+  callHangUp: string;
+  callHangUpGlyph: string;
+  /** Voice call banners: reconnecting (yellow), an alert (orange), and the ink on both. */
+  callWarning: string;
+  callAlert: string;
+  callBannerInk: string;
 }
 
 export const spacing = {
@@ -256,6 +263,11 @@ export const lightTokens: ThemeTokens = {
   mediaBackdrop: '#000000',
   mediaControl: '#FFFFFF',
   mediaControlFill: 'rgba(28,28,30,0.55)',
+  callHangUp: '#FF3B30',
+  callHangUpGlyph: '#FFFFFF',
+  callWarning: 'rgba(255,204,0,0.92)',
+  callAlert: 'rgba(255,149,0,0.92)',
+  callBannerInk: '#000000',
 };
 
 export const darkTokens: ThemeTokens = {
@@ -299,6 +311,11 @@ export const darkTokens: ThemeTokens = {
   mediaBackdrop: '#000000',
   mediaControl: '#FFFFFF',
   mediaControlFill: 'rgba(28,28,30,0.55)',
+  callHangUp: '#FF453A',
+  callHangUpGlyph: '#FFFFFF',
+  callWarning: 'rgba(255,214,10,0.92)',
+  callAlert: 'rgba(255,159,10,0.92)',
+  callBannerInk: '#000000',
 };
 
 /** Style helpers so components never hardcode token values. */

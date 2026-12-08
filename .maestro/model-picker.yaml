@@ -10,10 +10,12 @@ appId: com.tencent.octopbot
     timeout: 180000
 - extendedWaitUntil:
     visible:
-      id: 'composer-option-model'
+      id: 'composer-attach'
     timeout: 30000
 - tapOn:
-    id: 'composer-option-model'
+    id: 'composer-attach'
+- tapOn:
+    text: '模型|Model'
 - extendedWaitUntil:
     visible:
       id: 'model-sheet'
@@ -28,7 +30,7 @@ appId: com.tencent.octopbot
       id: 'model-sheet'
     timeout: 10000
 - assertVisible:
-    id: 'composer-option-model'
+    id: 'composer-attach'
 - tapOn:
     id: 'composer-input'
 - inputText: 'model picker check'
@@ -37,14 +39,16 @@ appId: com.tencent.octopbot
 # The thread screen carries the same chip for the new conversation.
 - extendedWaitUntil:
     visible:
-      id: 'composer-option-model'
+      id: 'composer-attach'
     timeout: 60000
 - extendedWaitUntil:
     visible:
       id: 'composer-voice'
     timeout: 120000
 - tapOn:
-    id: 'composer-option-model'
+    id: 'composer-attach'
+- tapOn:
+    text: '模型|Model'
 - extendedWaitUntil:
     visible:
       id: 'model-sheet'

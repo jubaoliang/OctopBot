@@ -1,11 +1,8 @@
-import { useState } from 'react';
-import { BookOpen, Cpu } from 'lucide-react-native';
+import { useState, type ReactNode } from 'react';
 
-import { ComposerOptionChip, ComposerOptionsRow } from '@/components/ComposerOptions';
-import { DEFAULT_CONVERSATION_MODE } from '@/core/composer/conversation-mode';
+import type { ConversationMode } from '@/core/api/types';
 import { knowledgeSummary } from '@/core/composer/knowledge-choice';
 import { modelName, reasoningSummary, type ReasoningSummary } from '@/core/composer/model-choice';
-import { ConversationModeIcon } from '@/features/conversation-mode-icon';
 import { ConversationModeSheet } from '@/features/ConversationModeSheet';
 import { KnowledgePickerSheet } from '@/features/KnowledgePickerSheet';
 import { ModelPickerSheet } from '@/features/ModelPickerSheet';
@@ -13,17 +10,23 @@ import type { ConversationModeState } from '@/features/useConversationMode';
 import type { KnowledgeChoiceState } from '@/features/useKnowledgeChoice';
 import type { ModelChoiceState } from '@/features/useModelChoice';
 import { useI18n } from '@/i18n/I18nProvider';
+import type { ComposerMenuItem } from '@/platform/attach-button.types';
 import { haptics } from '@/platform/haptics';
-import { useTokens } from '@/theme';
 
 type Sheet = 'model' | 'mode' | 'knowledge' | null;
 
+const MODE_SYMBOLS: Record<ConversationMode, string> = {
+  craft: 'hammer',
+  plan: 'list.bullet.clipboard',
+  ask: 'questionmark.bubble',
+};
+
 /**
- * The composer's one entry point for per-conversation settings: a chip per
- * available control, each opening its sheet. Renders nothing when the
- * server offers none of them, so older servers keep the plain composer.
+ * Per-conversation settings (mode, model, knowledge) as entries of the
+ * composer's "+" menu, each opening its sheet. `items` is empty when the
+ * server offers none of them, so older servers keep the plain "+".
  */
-export function ComposerOptionsBar({
+export function useComposerOptions({
   model,
   mode,
   knowledge,
@@ -31,17 +34,13 @@ export function ComposerOptionsBar({
   model: ModelChoiceState;
   mode?: ConversationModeState;
   knowledge?: KnowledgeChoiceState;
-}) {
-  const t = useTokens();
+}): { items: ComposerMenuItem[]; sheets: ReactNode } {
   const { t: strings } = useI18n();
   const [sheet, setSheet] = useState<Sheet>(null);
 
   const showModel = model.available && model.choice !== null;
   const currentMode = mode?.mode ?? null;
   const knowledgeIds = knowledge?.available ? knowledge.selected : null;
-  if (!showModel && !currentMode && !knowledgeIds) {
-    return null;
-  }
 
   const open = (next: Exclude<Sheet, null>) => {
     haptics.selection();
@@ -84,45 +83,40 @@ export function ComposerOptionsBar({
   };
   const knowledgeValue = knowledgeText();
 
-  return (
+  const items: ComposerMenuItem[] = [];
+  if (currentMode) {
+    items.push({
+      id: 'mode',
+      label: strings.composer.modeTitle,
+      value: strings.composer.modes[currentMode],
+      symbol: MODE_SYMBOLS[currentMode],
+      accessibilityLabel: strings.composer.modeChipLabel(strings.composer.modes[currentMode]),
+      onPress: () => open('mode'),
+    });
+  }
+  if (showModel) {
+    items.push({
+      id: 'model',
+      label: strings.composer.modelTitle,
+      value: thinking ? `${name} · ${thinking}` : name,
+      symbol: 'cpu',
+      accessibilityLabel: strings.composer.modelChipLabel(name, thinking),
+      onPress: () => open('model'),
+    });
+  }
+  if (knowledgeIds) {
+    items.push({
+      id: 'knowledge',
+      label: strings.composer.knowledgeTitle,
+      value: knowledgeValue ?? strings.composer.knowledgeNone,
+      symbol: 'book',
+      accessibilityLabel: strings.composer.knowledgeChipLabel(knowledgeValue),
+      onPress: () => open('knowledge'),
+    });
+  }
+
+  const sheets = (
     <>
-      <ComposerOptionsRow>
-        {currentMode ? (
-          <ComposerOptionChip
-            icon={
-              <ConversationModeIcon
-                mode={currentMode}
-                size={14}
-                color={currentMode === DEFAULT_CONVERSATION_MODE ? t.textSecondary : t.accent}
-              />
-            }
-            label={strings.composer.modeChips[currentMode]}
-            accessibilityLabel={strings.composer.modeChipLabel(strings.composer.modes[currentMode])}
-            highlighted={currentMode !== DEFAULT_CONVERSATION_MODE}
-            onPress={() => open('mode')}
-            testID="composer-option-mode"
-          />
-        ) : null}
-        {showModel ? (
-          <ComposerOptionChip
-            icon={<Cpu size={14} color={t.textSecondary} />}
-            label={thinking ? `${name} · ${thinking}` : name}
-            accessibilityLabel={strings.composer.modelChipLabel(name, thinking)}
-            onPress={() => open('model')}
-            testID="composer-option-model"
-          />
-        ) : null}
-        {knowledgeIds ? (
-          <ComposerOptionChip
-            icon={<BookOpen size={14} color={knowledgeValue ? t.accent : t.textSecondary} />}
-            label={knowledgeValue ?? strings.composer.knowledgeChip}
-            accessibilityLabel={strings.composer.knowledgeChipLabel(knowledgeValue)}
-            highlighted={knowledgeValue !== null}
-            onPress={() => open('knowledge')}
-            testID="composer-option-knowledge"
-          />
-        ) : null}
-      </ComposerOptionsRow>
       {showModel ? (
         <ModelPickerSheet visible={sheet === 'model'} onClose={close} state={model} />
       ) : null}
@@ -139,4 +133,5 @@ export function ComposerOptionsBar({
       ) : null}
     </>
   );
+  return { items, sheets };
 }

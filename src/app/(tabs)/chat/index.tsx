@@ -34,7 +34,9 @@ import {
 } from '@/features/chat-entry';
 import { putChatHandoff } from '@/features/chat-handoff';
 import { composerDrafts } from '@/features/composer-drafts';
-import { ComposerOptionsBar } from '@/features/ComposerOptionsBar';
+import { useComposerOptions } from '@/features/useComposerOptions';
+import { CALL_ON_OPEN_PARAM } from '@/features/useVoiceCall';
+import { voiceCallAudioSupported } from '@/platform/voice-call-audio';
 import { readLastAgentId, writeLastAgentId } from '@/features/last-agent-store';
 import { useAgentRuntime } from '@/features/useAgentRuntime';
 import { useImageAttachments } from '@/features/useImageAttachments';
@@ -111,6 +113,11 @@ export default function ChatHomeScreen() {
   // does not blank the screen and ask the server again.
   const settledBlankAgent = useRef<string | null>(null);
   const knowledgeChoice = useKnowledgeChoice(composerContext, { resetKey: freshKey });
+  const composerOptions = useComposerOptions({
+    model: modelChoice,
+    mode: conversationMode,
+    knowledge: knowledgeChoice,
+  });
 
   useFocusEffect(
     useCallback(() => {
@@ -407,6 +414,26 @@ export default function ChatHomeScreen() {
     return true;
   };
 
+  // The phone in the header: a new conversation with the chosen expert that
+  // dials as soon as it opens (the call's tasks land in that conversation).
+  const startCall = () => {
+    if (!selected) {
+      setPickerOpen(true);
+      return;
+    }
+    haptics.impact('light');
+    router.push({
+      pathname: '/chat/[threadId]',
+      params: {
+        threadId: 'new',
+        agent: selected.agent_id,
+        title: selected.name,
+        [CHAT_ENTER_PARAM]: CHAT_ENTER_INSTANT,
+        [CALL_ON_OPEN_PARAM]: '1',
+      },
+    });
+  };
+
   // "New conversation" on the blank chat home: reset in place and let the
   // content rise in briefly — no page change.
   const startFresh = () => {
@@ -429,7 +456,13 @@ export default function ChatHomeScreen() {
           gap={layout.keyboardGap}
           style={styles.fill}
         >
-          <ScreenHeader brand onMenu={openDrawer} onCompose={startFresh} />
+          <ScreenHeader
+            brand
+            onMenu={openDrawer}
+            onCall={voiceCallAudioSupported ? startCall : undefined}
+            callLabel={strings.call.start}
+            onCompose={startFresh}
+          />
           {holdForResume ? <View style={styles.fill} /> : null}
           {/* Scrolls only when the keyboard leaves less room than the
               content needs; at rest the spacers center it as designed. */}
@@ -570,13 +603,8 @@ export default function ChatHomeScreen() {
                 pendingAttachments={attachmentFlow.pending}
                 onRemovePending={attachmentFlow.remove}
                 onRetryPending={attachmentFlow.retry}
-                options={
-                  <ComposerOptionsBar
-                    model={modelChoice}
-                    mode={conversationMode}
-                    knowledge={knowledgeChoice}
-                  />
-                }
+                menuItems={composerOptions.items}
+                options={composerOptions.sheets}
               />
             </View>
           )}

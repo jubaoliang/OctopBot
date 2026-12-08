@@ -24,13 +24,22 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
-import { Blocks, BookOpen, Search, Settings } from 'lucide-react-native';
+import {
+  Blocks,
+  BookOpen,
+  Clock,
+  MessagesSquare,
+  Search,
+  Settings,
+  Users,
+} from 'lucide-react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { IconChevronDown, LogoHeader, MenuTokens } from '@/components/icons';
 import { AgentAvatar } from '@/components/AgentAvatar';
+import { IconButton } from '@/components/IconButton';
 import { Collapsible } from '@/components/Collapsible';
 import { drawerWidth } from '@/core/adaptive-layout';
 import { DrawerThreadRow } from '@/components/DrawerThreadRow';
@@ -43,6 +52,8 @@ import { strongestActivity, type ThreadActivity } from '@/core/chat/thread-activ
 import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
 import { TextPrompt } from '@/platform/text-prompt';
+import { countUnreadThreads } from '@/utils/count-unread';
+import type { DrawerSection } from '@/utils/drawer-section';
 import { filterThreadGroups, sectionThreads } from '@/utils/drawer-threads';
 import {
   CSS_EASE_OUT,
@@ -136,7 +147,7 @@ export interface DrawerTaskGroup {
 
 /** The Today surface is removed until the server grows the APIs it needs
  *  (no entry anywhere; git history has the screen and digest). */
-export type DrawerRoute = 'knowledge' | 'usage' | 'settings' | 'connect';
+export type DrawerRoute = DrawerSection | 'knowledge' | 'usage' | 'settings' | 'connect';
 
 interface AppDrawerProps {
   /** Requested state; the drawer animates toward it. */
@@ -147,6 +158,10 @@ interface AppDrawerProps {
   /** The conversation on screen behind the drawer; its row reads as current. */
   activeChat: { agentId: string; threadId: string } | null;
   onNavigate: (route: DrawerRoute) => void;
+  /** The section on screen behind the drawer; its row reads as current. */
+  section: DrawerSection | null;
+  /** Signed-in account shown at the foot of the drawer (opens 我的). */
+  accountName: string;
   /** Task tree = agent groups with their threads. */
   groups: DrawerTaskGroup[];
   /** First expand of a group fetches its threads. */
@@ -191,6 +206,8 @@ export function AppDrawer({
   onDismissed,
   activeChat: _activeChat,
   onNavigate,
+  section,
+  accountName,
   groups,
   onGroupPress,
   onThreadPress,
@@ -217,6 +234,7 @@ export function AppDrawer({
   // every open, so the boundaries are never more than one session old.
   const [now] = useState(() => Date.now());
   const searching = query.trim().length > 0;
+  const unreadTotal = countUnreadThreads(groups);
   const searchRef = useRef<ComponentRef<typeof SearchField>>(null);
   // The rename prompt lives here, not in the row: typing in it must not be
   // able to refilter the row away, and the prompt with it. The target
@@ -372,11 +390,31 @@ export function AppDrawer({
             the destinations back. */}
           <View style={[styles.menuList, searching ? styles.hidden : null]}>
             <NavRow
-              icon={<Blocks size={20} color={t.textBody} />}
-              label={strings.drawer.connectApps}
-              testID="drawer-connect"
-              onPress={() => onNavigate('connect')}
+              icon={<MessagesSquare size={20} color={t.textBody} />}
+              label={strings.tabs.chat}
+              accessibilityLabel={
+                unreadTotal > 0 ? strings.a11y.unreadTab(strings.tabs.chat) : undefined
+              }
+              badge={unreadTotal > 0 ? <UnreadBadge count={unreadTotal} /> : null}
+              selected={section === 'chat'}
+              testID="drawer-chat"
+              onPress={() => onNavigate('chat')}
             />
+            <NavRow
+              icon={<Users size={20} color={t.textBody} />}
+              label={strings.tabs.experts}
+              selected={section === 'experts'}
+              testID="drawer-experts"
+              onPress={() => onNavigate('experts')}
+            />
+            <NavRow
+              icon={<Clock size={20} color={t.textBody} />}
+              label={strings.tabs.automation}
+              selected={section === 'automation'}
+              testID="drawer-automation"
+              onPress={() => onNavigate('automation')}
+            />
+            <View style={[styles.navDivider, { backgroundColor: t.separator }]} />
             <NavRow
               icon={<BookOpen size={20} color={t.textBody} />}
               label={strings.drawer.knowledge}
@@ -384,16 +422,16 @@ export function AppDrawer({
               onPress={() => onNavigate('knowledge')}
             />
             <NavRow
+              icon={<Blocks size={20} color={t.textBody} />}
+              label={strings.drawer.connectApps}
+              testID="drawer-connect"
+              onPress={() => onNavigate('connect')}
+            />
+            <NavRow
               icon={<MenuTokens width={20} height={20} color={t.textBody} />}
               label={strings.drawer.tokens}
               testID="drawer-tokens"
               onPress={() => onNavigate('usage')}
-            />
-            <NavRow
-              icon={<Settings size={20} color={t.textBody} />}
-              label={strings.drawer.settings}
-              testID="drawer-settings"
-              onPress={() => onNavigate('settings')}
             />
           </View>
 
@@ -531,7 +569,25 @@ export function AppDrawer({
                 ) : null}
               </ScrollView>
             </View>
-          ) : null}
+          ) : (
+            <View style={styles.fill} />
+          )}
+
+          <View style={[styles.footer, { borderTopColor: t.separator }]}>
+            <AccountRow
+              name={accountName}
+              label={strings.tabs.me}
+              selected={section === 'me'}
+              onPress={() => onNavigate('me')}
+            />
+            <IconButton
+              label={strings.drawer.settings}
+              testID="drawer-settings"
+              onPress={() => onNavigate('settings')}
+            >
+              <Settings size={22} color={t.textSecondary} />
+            </IconButton>
+          </View>
         </Animated.View>
 
         <TextPrompt
@@ -661,11 +717,19 @@ function NavRow({
   icon,
   label,
   onPress,
+  selected,
+  badge,
+  accessibilityLabel,
   testID,
 }: {
   icon: ReactNode;
   label: string;
   onPress: () => void;
+  /** Trailing unread count (the chat section). */
+  badge?: ReactNode;
+  accessibilityLabel?: string;
+  /** The section on screen: a filled row, like the current thread. */
+  selected?: boolean;
   testID?: string;
 }) {
   const t = useTokens();
@@ -673,16 +737,54 @@ function NavRow({
   return (
     <PressableHighlight
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityState={selected === undefined ? undefined : { selected }}
       testID={testID}
       highlightInset="flush"
       highlightRadius={radius.card}
-      style={styles.navRow}
+      style={[styles.navRow, selected ? { backgroundColor: t.overlaySubtle } : null]}
       {...tap}
     >
       {icon}
-      <Text style={[styles.navLabel, { color: t.textBody }]} numberOfLines={1}>
+      <Text
+        style={[styles.navLabel, selected ? styles.navLabelSelected : null, { color: t.textBody }]}
+        numberOfLines={1}
+      >
         {label}
+      </Text>
+      {badge}
+    </PressableHighlight>
+  );
+}
+
+/** The signed-in account at the drawer's foot; opens 我的. */
+function AccountRow({
+  name,
+  label,
+  selected,
+  onPress,
+}: {
+  name: string;
+  label: string;
+  selected: boolean;
+  onPress: () => void;
+}) {
+  const t = useTokens();
+  const tap = useTap(onPress);
+  return (
+    <PressableHighlight
+      accessibilityRole="button"
+      accessibilityLabel={`${label}, ${name}`}
+      accessibilityState={{ selected }}
+      testID="drawer-me"
+      highlightInset="flush"
+      highlightRadius={radius.card}
+      style={[styles.accountRow, selected ? { backgroundColor: t.overlaySubtle } : null]}
+      {...tap}
+    >
+      <AgentAvatar name={name} size={32} fallbackTextSecondary={t.textSecondary} />
+      <Text style={[styles.navLabel, { color: t.textBody }]} numberOfLines={1}>
+        {name}
       </Text>
     </PressableHighlight>
   );
@@ -728,6 +830,37 @@ const styles = StyleSheet.create({
     ...typeScale.body,
     fontWeight: '500',
     flex: 1,
+  },
+  navLabelSelected: {
+    fontWeight: '600',
+  },
+  navDivider: {
+    height: StyleSheet.hairlineWidth,
+    marginHorizontal: 12,
+    marginVertical: 6,
+  },
+  fill: {
+    flex: 1,
+  },
+  footer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 8,
+    paddingTop: 8,
+    paddingHorizontal: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  accountRow: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    minHeight: layout.rowMinHeight,
+    borderRadius: radius.card,
+    ...continuousCorners,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
   },
   tasksSection: {
     // Design Frame 2147231496: section gap 4; rows carry their own rhythm.

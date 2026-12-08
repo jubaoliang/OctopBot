@@ -18,6 +18,8 @@ export const NATIVE_HEADERS = true;
 export const TOP_EDGES: Edge[] = [];
 
 const HIT_SLOP = { top: 12, bottom: 12, left: 12, right: 12 };
+// Trailing glyphs sit in 36pt frames; 4pt of slop makes each target 44pt.
+const TRAILING_SLOP = { top: 4, bottom: 4, left: 4, right: 4 };
 
 const COMPOSE_SYMBOLS: Record<ComposeSymbol, SFSymbol> = {
   newChat: 'plus.bubble',
@@ -27,6 +29,10 @@ const COMPOSE_SYMBOLS: Record<ComposeSymbol, SFSymbol> = {
 /** Bar buttons dim while held, like the system's own. */
 function pressedFeedback({ pressed }: { pressed: boolean }) {
   return pressed ? styles.pressed : null;
+}
+
+function trailingFeedback({ pressed }: { pressed: boolean }) {
+  return [styles.trailingButton, pressed ? styles.pressed : null];
 }
 
 /**
@@ -49,16 +55,19 @@ export function ScreenHeader({
   composeLabel,
   composeSymbol = 'newChat',
   onMore,
+  onCall,
+  callLabel,
 }: ScreenHeaderProps) {
   const navigation = useNavigation();
   const { t: strings } = useI18n();
   const t = useTokens();
   // Callbacks are read through a ref so the options effect does not re-run on
   // every parent render (inline arrows change identity each time).
-  const handlers = useRef({ onMenu, onBack, onCompose, onMore });
+  const handlers = useRef({ onMenu, onBack, onCompose, onMore, onCall });
   useEffect(() => {
-    handlers.current = { onMenu, onBack, onCompose, onMore };
-  }, [onMenu, onBack, onCompose, onMore]);
+    handlers.current = { onMenu, onBack, onCompose, onMore, onCall };
+  }, [onMenu, onBack, onCompose, onMore, onCall]);
+  const hasCall = Boolean(onCall);
   const hasMenu = Boolean(onMenu);
   const hasMore = Boolean(onMore);
 
@@ -126,22 +135,34 @@ export function ScreenHeader({
             )
           : undefined,
       headerRight:
-        onCompose || hasMore
+        onCompose || hasMore || hasCall
           ? () => (
               <View style={styles.trailing}>
+                {hasCall ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={callLabel ?? strings.call.start}
+                    testID="header-call"
+                    hitSlop={TRAILING_SLOP}
+                    style={trailingFeedback}
+                    onPress={() => handlers.current.onCall?.()}
+                  >
+                    <SymbolView name="phone" size={19} weight="medium" tintColor={t.textBody} />
+                  </Pressable>
+                ) : null}
                 {hasMore ? (
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={strings.a11y.more}
                     testID="header-more"
-                    hitSlop={HIT_SLOP}
-                    style={pressedFeedback}
+                    hitSlop={TRAILING_SLOP}
+                    style={trailingFeedback}
                     onPress={() => handlers.current.onMore?.()}
                   >
                     <SymbolView
                       name="ellipsis.circle"
-                      size={22}
-                      weight="regular"
+                      size={20}
+                      weight="medium"
                       tintColor={t.textBody}
                     />
                   </Pressable>
@@ -151,8 +172,8 @@ export function ScreenHeader({
                     accessibilityRole="button"
                     accessibilityLabel={composeLabel ?? strings.a11y.compose}
                     testID="header-compose"
-                    hitSlop={HIT_SLOP}
-                    style={pressedFeedback}
+                    hitSlop={TRAILING_SLOP}
+                    style={trailingFeedback}
                     onPress={() => handlers.current.onCompose?.()}
                   >
                     <SymbolView
@@ -161,8 +182,8 @@ export function ScreenHeader({
                           ? COMPOSE_SYMBOLS[composeSymbol as ComposeSymbol]
                           : composeSymbol) ?? 'plus.bubble') as SFSymbol
                       }
-                      size={22}
-                      weight="regular"
+                      size={20}
+                      weight="medium"
                       tintColor={t.textBody}
                     />
                   </Pressable>
@@ -179,6 +200,9 @@ export function ScreenHeader({
     largeTitle,
     hasMenu,
     hasMore,
+    hasCall,
+    callLabel,
+    strings.call.start,
     onBack,
     onCompose,
     composeLabel,
@@ -200,12 +224,18 @@ const styles = StyleSheet.create({
   pressed: {
     opacity: 0.35,
   },
-  // Each glyph reaches 44pt through 12pt of slop; 24pt apart keeps the two
-  // targets from overlapping.
+  // Two or three glyphs read as one group in the header's glass capsule:
+  // equal 36pt frames, 8pt apart, so the targets (44pt) never overlap.
   trailing: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 24,
+    gap: 8,
+  },
+  trailingButton: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   titleStack: {
     alignItems: 'center',

@@ -11,10 +11,12 @@ appId: com.tencent.octopbot
     timeout: 180000
 - extendedWaitUntil:
     visible:
-      id: 'composer-option-knowledge'
+      id: 'composer-attach'
     timeout: 30000
 - tapOn:
-    id: 'composer-option-knowledge'
+    id: 'composer-attach'
+- tapOn:
+    text: '知识库|Knowledge bases'
 - extendedWaitUntil:
     visible:
       id: 'knowledge-sheet'
@@ -38,7 +40,7 @@ appId: com.tencent.octopbot
     id: 'composer-send'
 - extendedWaitUntil:
     visible:
-      id: 'composer-option-knowledge'
+      id: 'composer-attach'
     timeout: 60000
 - extendedWaitUntil:
     visible:

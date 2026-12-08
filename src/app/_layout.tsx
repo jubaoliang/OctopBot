@@ -1,5 +1,11 @@
 import { SpaceMono_400Regular, useFonts } from '@expo-google-fonts/space-mono';
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider as NavThemeProvider } from 'expo-router';
+import {
+  DarkTheme,
+  DefaultTheme,
+  Stack,
+  ThemeProvider as NavThemeProvider,
+  useSegments,
+} from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo } from 'react';
@@ -9,6 +15,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { enableFreeze } from 'react-native-screens';
 
 import { AppDrawer } from '@/components/AppDrawer';
+import { drawerSection } from '@/utils/drawer-section';
 import { LaunchSplash } from '@/components/LaunchSplash';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { AuthProvider, useAuth } from '@/features/auth';
@@ -22,6 +29,7 @@ import { NotificationsProvider } from '@/features/notifications';
 import { SessionSocketProvider } from '@/features/session-socket';
 import { registerLastAgentStore } from '@/features/last-agent-store';
 import { registerDraftStorage } from '@/features/composer-drafts';
+import { VoiceCallSettingsProvider } from '@/features/voice-call-settings';
 import { I18nProvider, useI18n } from '@/i18n/I18nProvider';
 import { NATIVE_HEADERS } from '@/platform/screen-header';
 import { expoSecureStorage } from '@/platform/secure-store';
@@ -80,6 +88,8 @@ function RootNavigator() {
     deleteThread,
   } = useAppShell();
   const { ready, user } = useAuth();
+  const { t: strings } = useI18n();
+  const segments = useSegments();
   // Top-level swaps (splash → login, splash → app, login → app) share one
   // fade pair with the splash exit so the handover reads as one surface.
   const { entering: branchEntering, exiting: branchExiting } = useBranchFade();
@@ -187,6 +197,8 @@ function RootNavigator() {
                 onDismissed={finishDrawerClose}
                 activeChat={drawerActiveChat}
                 onNavigate={navigate}
+                section={drawerSection(segments)}
+                accountName={user?.username ?? strings.me.notLoggedIn}
                 groups={drawerGroups}
                 onGroupPress={loadGroupThreads}
                 onThreadPress={openThread}
@@ -252,7 +264,9 @@ export default function RootLayout() {
         <ThemeProvider storage={expoSecureStorage}>
           <I18nProvider storage={expoSecureStorage}>
             <ChatPreferencesProvider storage={expoSecureStorage}>
-              <RootWithBoundary />
+              <VoiceCallSettingsProvider storage={expoSecureStorage}>
+                <RootWithBoundary />
+              </VoiceCallSettingsProvider>
             </ChatPreferencesProvider>
           </I18nProvider>
         </ThemeProvider>

@@ -1,4 +1,5 @@
-# Tab shell coverage: Chat / Experts / Automation / Me (+ Settings entry).
+# Section coverage through the drawer: Chat / Experts / Automation / Me
+# (+ Settings entry). There is no tab bar; the sections live in the drawer.
 # Dev client with a seeded session (octopbot://dev-session when needed).
 # Requires at least one expert on the server: the composer's attach control
 # only renders once an expert is selected, and a fresh install has no
@@ -8,14 +9,18 @@ appId: com.tencent.octopbot
 - launchApp
 - runFlow:
     file: subflows/home-resume.yaml
+- tapOn:
+    id: 'header-menu'
 - assertVisible:
-    id: 'tab-chat'
+    id: 'drawer-chat'
 - assertVisible:
-    id: 'tab-experts'
+    id: 'drawer-experts'
 - assertVisible:
-    id: 'tab-automation'
+    id: 'drawer-automation'
 - assertVisible:
-    id: 'tab-me'
+    id: 'drawer-me'
+- tapOn:
+    id: 'drawer-chat'
 
 # Select an expert so composer-attach is present regardless of install history.
 - tapOn:
@@ -32,21 +37,27 @@ appId: com.tencent.octopbot
     id: 'expert-sheet'
 
 - tapOn:
-    id: 'tab-experts'
+    id: 'header-menu'
+- tapOn:
+    id: 'drawer-experts'
 - extendedWaitUntil:
     visible:
       id: 'experts-list'
     timeout: 30000
 
 - tapOn:
-    id: 'tab-automation'
+    id: 'header-menu'
+- tapOn:
+    id: 'drawer-automation'
 - extendedWaitUntil:
     visible:
       id: 'header-menu'
     timeout: 30000
 
 - tapOn:
-    id: 'tab-me'
+    id: 'header-menu'
+- tapOn:
+    id: 'drawer-me'
 - extendedWaitUntil:
     visible:
       id: 'me-settings'
@@ -72,7 +83,9 @@ appId: com.tencent.octopbot
     timeout: 30000
 
 - tapOn:
-    id: 'tab-chat'
+    id: 'header-menu'
+- tapOn:
+    id: 'drawer-chat'
 - extendedWaitUntil:
     visible:
       id: 'composer-input'
