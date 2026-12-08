@@ -155,6 +155,7 @@ export function ChangePasswordScreen() {
             accessibilityLabel={strings.password.submit}
             testID="password-submit"
             disabled={!canSubmit}
+            dimWhenDisabled={false}
             scaleTo={0.98}
             style={[
               styles.submit,
