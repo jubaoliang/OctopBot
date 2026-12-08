@@ -58,6 +58,7 @@ import {
 import { emptyProcessCounts } from '@/core/chat/process-counts';
 import { createReplyHapticTracker, type ReplyHaptic } from '@/core/chat/reply-haptics';
 import { chatTextScale } from '@/core/chat-preferences';
+import { approvalForThread } from '@/core/device-approval-queue';
 import { draftKey } from '@/core/drafts';
 import {
   HISTORY_PAGE_SIZE,
@@ -281,11 +282,20 @@ export default function ThreadScreen() {
     },
     [navigation],
   );
-  // Inline device-tool approval: the presence node parks the call and this
-  // thread renders the approval card in its transcript (never a popup).
+  // Inline device-tool approval: the presence node queues the call and this
+  // thread renders its oldest one in the transcript (never a popup). A card
+  // whose call left the queue (answered elsewhere, timed out) is cleared.
+  const deviceQueue = deviceTools.queue;
   useEffect(() => {
-    const pending = deviceTools.pending;
-    if (pending && pending.threadId === chat.threadId && !chat.hitl) {
+    const shown = chat.hitl?.deviceCall;
+    if (shown) {
+      if (!deviceQueue.some(request => request.callId === shown.callId)) {
+        dispatch({ type: 'hitlDecide' });
+      }
+      return;
+    }
+    const pending = approvalForThread(deviceQueue, chat.threadId);
+    if (pending && !chat.hitl) {
       dispatch({
         type: 'deviceToolCall',
         callId: pending.callId,
@@ -295,10 +305,17 @@ export default function ThreadScreen() {
         detail: pending.detail,
       });
       playReplyHaptic('attention');
-    } else if (!pending && chat.hitl?.deviceCall) {
-      dispatch({ type: 'hitlDecide' });
     }
-  }, [deviceTools.pending, chat.threadId, chat.hitl, playReplyHaptic]);
+  }, [deviceQueue, chat.threadId, chat.hitl, playReplyHaptic]);
+  // While focused, the card on screen keeps the app banner from repeating it.
+  const shownDeviceCallId = chat.hitl?.deviceCall?.callId ?? null;
+  const presentDeviceCall = deviceTools.present;
+  useFocusEffect(
+    useCallback(
+      () => (shownDeviceCallId ? presentDeviceCall(shownDeviceCallId) : undefined),
+      [shownDeviceCallId, presentDeviceCall],
+    ),
+  );
   const [connection, setConnection] = useState<ChatConnectionStatus>('idle');
   // Reopening a thread: skeleton while the history loads, inline Retry when
   // it cannot be read (the header only reports the socket).
@@ -1188,9 +1205,9 @@ export default function ThreadScreen() {
     if (deviceCall) {
       dispatch({ type: 'hitlDecide' });
       if (answer.choices[HITL_PLAIN_CHOICE_KEY] === 'reject') {
-        deviceTools.cancel();
+        deviceTools.cancel(deviceCall.callId);
       } else {
-        deviceTools.approve();
+        deviceTools.approve(deviceCall.callId);
       }
       return;
     }
