@@ -67,7 +67,6 @@ import {
   type HistorySnapshot,
 } from '@/core/chat/history-load';
 import {
-  exchangeCitationsFromHistory,
   stripCitationMarkers,
   type KnowledgeCitation,
 } from '@/core/chat/knowledge-citations';
