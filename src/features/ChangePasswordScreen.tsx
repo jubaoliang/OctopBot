@@ -8,7 +8,6 @@ import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { IconButton } from '@/components/IconButton';
 import { PressableScale } from '@/components/PressableScale';
 import { FORM_MAX_WIDTH } from '@/core/adaptive-layout';
-import { OctopApiError } from '@/core/api/errors';
 import {
   checkNewPassword,
   classifyPasswordChangeError,
