@@ -24,6 +24,8 @@ export interface AppShellValue {
   /** Called by the drawer once its close animation completes. */
   finishDrawerClose: () => void;
   drawerGroups: DrawerTaskGroup[];
+  /** The conversation on screen when the drawer opened, if any. */
+  drawerActiveChat: ActiveChat | null;
   /** Refetches the drawer tree (agents + threads) from the server. */
   reload: () => void;
   /** The conversation currently on screen, if any. */

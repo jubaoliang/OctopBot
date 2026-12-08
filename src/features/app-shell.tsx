@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Alert } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useNavigationContainerRef, useRouter } from 'expo-router';
 
 import type { DrawerRoute, DrawerTaskGroup, DrawerThread } from '@/components/AppDrawer';
 import type { ThreadSummary } from '@/core/api/types';
@@ -20,6 +20,7 @@ import {
   type AppShellValue,
   useAppShell,
 } from '@/features/app-shell-context';
+import { planThreadOpen, readChatStack } from '@/features/chat-stack';
 import { useI18n } from '@/i18n/I18nProvider';
 import { threadActivityTime } from '@/utils/drawer-threads';
 
@@ -72,10 +73,13 @@ function sortThreads(items: DrawerThread[]): DrawerThread[] {
 
 export function AppShellProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
+  const navigationRef = useNavigationContainerRef();
   const { user, ready, httpClient } = useAuth();
   const { t: strings } = useI18n();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerPresented, setDrawerPresented] = useState(false);
+  // The conversation on screen when the drawer opened; its row reads as current.
+  const [drawerActiveChat, setDrawerActiveChat] = useState<ActiveChat | null>(null);
   const [groups, setGroups] = useState<DrawerTaskGroup[]>([]);
   const activeUserIdRef = useRef<string | null>(user?.id ?? null);
   const openChatRef = useRef<{ agentId: string; threadId: string } | null>(null);
@@ -303,7 +307,15 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
   const openThread = useCallback(
     (group: DrawerTaskGroup, thread: { threadId: string; title: string }) => {
       setDrawerOpen(false);
-      router.push({
+      const open = openChatRef.current;
+      const plan = planThreadOpen(
+        readChatStack(navigationRef.getRootState()),
+        open?.agentId === group.agentId && open.threadId === thread.threadId,
+      );
+      if (plan === 'close') {
+        return;
+      }
+      const href = {
         pathname: '/chat/[threadId]',
         params: {
           threadId: 'open',
@@ -311,9 +323,20 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
           thread: thread.threadId,
           title: thread.title,
         },
-      });
+      } as const;
+      // One conversation screen at a time: switching threads swaps the one
+      // on top instead of stacking another (each kept its socket open, and
+      // Back walked through all of them).
+      if (plan === 'replace') {
+        router.replace(href);
+        return;
+      }
+      if (plan === 'rebase') {
+        router.dismissTo('/chat');
+      }
+      router.push(href);
     },
-    [router],
+    [router, navigationRef],
   );
 
   const setActiveChat = useCallback(
@@ -491,7 +514,9 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
         const open = openChatRef.current;
         if (open?.agentId === group.agentId && open.threadId === thread.threadId) {
           openChatRef.current = null;
-          router.replace('/chat');
+          // Back to the chat home already under the thread — a replace would
+          // put a second home on top of it.
+          router.dismissTo('/chat');
         }
       })();
     },
@@ -511,6 +536,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
     // show a reply or an approval from the last read — those may be over.
     const agentIds = new Set(agentsWithActivity(groupsRef.current));
     const active = openChatRef.current;
+    setDrawerActiveChat(active);
     if (active) {
       agentIds.add(active.agentId);
     }
@@ -547,6 +573,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
       finishDrawerClose,
       // Render-level gate keeps the tree empty when signed out.
       drawerGroups: user ? groups : [],
+      drawerActiveChat,
       reload,
       getActiveChat,
       markThreadRead,
@@ -582,6 +609,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
       closeDrawer,
       finishDrawerClose,
       groups,
+      drawerActiveChat,
       user,
       router,
       reload,
