@@ -1,11 +1,12 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { CloudOff, FileText } from 'lucide-react-native';
 
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { EmptyState, SkeletonList } from '@/components/ListStates';
+import { MarkdownDocument } from '@/components/MarkdownDocument';
 import { KnowledgeApi } from '@/core/api/knowledge';
 import { useAuth } from '@/features/auth';
 import {
@@ -14,10 +15,14 @@ import {
   type TransitionAwareNavigation,
 } from '@/features/use-transition-gate';
 import { useI18n } from '@/i18n/I18nProvider';
-import { layout, typeScale, useTokens } from '@/theme';
+import { layout, useTokens } from '@/theme';
+import { isMarkdownFileName } from '@/utils/knowledge-tree';
 import { firstRouteParam } from '@/utils/route-params';
 
-/** Plain-text preview of a knowledge document. */
+/**
+ * Preview of a knowledge document's extracted text: Markdown files render
+ * as Markdown, everything else as literal text in the same typography.
+ */
 export function KnowledgePreviewScreen() {
   const tokens = useTokens();
   const { t: strings } = useI18n();
@@ -120,19 +125,18 @@ export function KnowledgePreviewScreen() {
     body = (
       <EmptyState
         icon={<FileText size={26} color={tokens.textTertiary} />}
-        title={strings.knowledge.docsEmptyTitle}
-        hint={strings.knowledge.docsEmptyHint}
+        title={strings.knowledge.previewEmptyTitle}
+        hint={strings.knowledge.previewEmptyHint}
       />
     );
   } else {
     body = (
-      <Text
-        selectable
-        style={[styles.body, { color: tokens.textBody }, pending ? styles.dimmed : null]}
-        testID="knowledge-preview-text"
-      >
-        {text}
-      </Text>
+      <View style={pending ? styles.dimmed : null} testID="knowledge-preview-text">
+        <MarkdownDocument
+          text={trimmed}
+          format={isMarkdownFileName(title) ? 'markdown' : 'plain'}
+        />
+      </View>
     );
   }
 
@@ -166,9 +170,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: layout.screenMargin,
     paddingTop: 8,
     flexGrow: 1,
-  },
-  body: {
-    ...typeScale.body,
   },
   dimmed: { opacity: 0.55 },
 });

@@ -309,7 +309,7 @@ function SummaryCard({ summary }: { summary: UsageSummary }) {
             >
               {stat.value}
             </Text>
-            <Text style={[styles.statLabel, { color: tokens.textTertiary }]} numberOfLines={1}>
+            <Text style={[styles.statLabel, { color: tokens.textTertiary }]} numberOfLines={2}>
               {stat.label}
             </Text>
           </View>
@@ -343,7 +343,9 @@ function DailyChartCard({
   }
   const values = series.map(point => point.value);
   const sum = values.reduce((total, value) => total + value, 0);
-  const average = Math.round(sum / series.length);
+  // The rolling window (N × 24h) also reaches into part of the day before
+  // the first bar, so the average is the window total over N days.
+  const average = Math.round(summary.total_tokens / days);
   const peakIndex = values.indexOf(Math.max(...values));
   const dayLabel = (index: number) => formatDayLabel(series[index].key, locale);
   const active = selected !== null && selected < series.length ? selected : null;
@@ -566,6 +568,7 @@ const styles = StyleSheet.create({
   },
   statLabel: {
     ...typeScale.caption1,
+    textAlign: 'center',
   },
   chartCard: {
     paddingLeft: layout.screenMargin,
