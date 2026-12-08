@@ -147,6 +147,12 @@ export type ChatTurnAction =
       turnActive?: boolean;
     }
   | {
+      /** The transcript rebuilt from every history row read, after an older page. */
+      type: 'olderHistoryLoaded';
+      threadId: string;
+      turns: ChatTurn[];
+    }
+  | {
       type: 'userSend';
       text: string;
       attachments?: TurnAttachment[];
