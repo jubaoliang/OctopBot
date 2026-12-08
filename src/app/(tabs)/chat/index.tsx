@@ -523,7 +523,7 @@ export default function ChatHomeScreen() {
                 title={strings.experts.errorTitle}
                 error={rosterError}
                 onRetry={retryRoster}
-                testID="expert-sheet-error"
+                retryTestID="expert-sheet-error"
               />
             ) : !rosterLoaded && agents.length === 0 ? (
               <SkeletonList rows={4} />
@@ -558,11 +558,11 @@ export default function ChatHomeScreen() {
                 {strings.chatHome.noExperts}
               </Text>
             )}
-          
+
             {rosterError !== null && agents.length > 0 ? (
               <RefreshNotice onRetry={retryRoster} testID="expert-sheet-refresh-failed" />
             ) : null}
-</View>
+          </View>
         </BottomSheet>
       </SafeAreaView>
     </View>
