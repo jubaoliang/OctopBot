@@ -57,6 +57,8 @@ export type ChatTurn =
       attachments?: TurnAttachment[];
       /** Committed into the running turn; withdrawable until the server drains it. */
       steerPending?: boolean;
+      /** Unix ms when the turn was recorded (time separators). */
+      at?: number;
     }
   | {
       kind: 'assistant';
@@ -65,6 +67,8 @@ export type ChatTurn =
       process?: TurnProcess;
       /** Files the assistant sent with this answer, drawn under the text. */
       files?: ChatFile[];
+      /** Unix ms when the turn was recorded (time separators). */
+      at?: number;
     }
   | {
       kind: 'error';
@@ -177,7 +181,7 @@ export type ChatTurnAction =
       file: ChatFile;
       threadId?: string;
     }
-  | { type: 'hitlDecide'; userMessage?: string }
+  | { type: 'hitlDecide'; userMessage?: string; at?: number }
   | { type: 'hitlFailed'; message: string; restore?: HitlPending | null }
   | {
       type: 'deviceToolCall';
