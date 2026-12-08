@@ -308,8 +308,9 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
     (group: DrawerTaskGroup, thread: { threadId: string; title: string }) => {
       setDrawerOpen(false);
       const open = openChatRef.current;
+      const stack = readChatStack(navigationRef.getRootState());
       const plan = planThreadOpen(
-        readChatStack(navigationRef.getRootState()),
+        stack,
         open?.agentId === group.agentId && open.threadId === thread.threadId,
       );
       if (plan === 'close') {
@@ -331,8 +332,12 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
         router.replace(href);
         return;
       }
-      if (plan === 'rebase') {
-        router.dismissTo('/chat');
+      if (plan === 'rebase' && stack?.chatStackKey) {
+        // `dismissTo('/chat')` stops at the tab navigator while another tab
+        // is on screen (tabs have no pop-to), and the push would then hand
+        // the old conversation screen new params in place. Pop the chat
+        // stack itself; it shares the router's queue, so it lands first.
+        navigationRef.dispatch({ type: 'POP_TO_TOP', target: stack.chatStackKey });
       }
       router.push(href);
     },

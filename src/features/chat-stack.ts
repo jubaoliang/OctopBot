@@ -7,6 +7,7 @@
 
 /** The parts of a navigation state this module looks at. */
 export interface NavStateLike {
+  key?: string;
   index?: number;
   routes: readonly NavRouteLike[];
 }
@@ -30,6 +31,8 @@ export interface ChatStackInfo {
   chatFocused: boolean;
   /** A conversation screen is on top of the chat stack (visible or not). */
   threadOnTop: boolean;
+  /** The chat stack's state key, to address it while another tab is on screen. */
+  chatStackKey?: string;
 }
 
 /**
@@ -53,6 +56,7 @@ export function readChatStack(root: NavStateLike | undefined): ChatStackInfo | n
       return {
         chatFocused: focusedRoute(tabs)?.name === CHAT_TAB,
         threadOnTop: top?.name === THREAD_ROUTE,
+        chatStackKey: chatState?.key,
       };
     }
     state = route.state;

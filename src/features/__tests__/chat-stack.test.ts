@@ -60,6 +60,14 @@ describe('readChatStack', () => {
     expect(readChatStack(root)).toEqual({ chatFocused: true, threadOnTop: true });
   });
 
+  it('reports the chat stack key so it can be popped from another tab', () => {
+    const tabs = tabsWith('me', ['index', '[threadId]']);
+    const routes = tabs.routes.map(r =>
+      r.name === 'chat' && r.state ? { ...r, state: { ...r.state, key: 'stack-chat' } } : r,
+    );
+    expect(readChatStack(rootWith({ ...tabs, routes }))?.chatStackKey).toBe('stack-chat');
+  });
+
   it('returns null when the tabs are not on screen', () => {
     const root = {
       index: 1,
