@@ -1,9 +1,11 @@
-import { useState } from 'react';
+import { useRef, useState, type ComponentRef } from 'react';
 import { ActivityIndicator, Alert, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import { Eye, EyeOff } from 'lucide-react-native';
 
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
+import { IconButton } from '@/components/IconButton';
 import { PressableScale } from '@/components/PressableScale';
 import { OctopApiError } from '@/core/api/errors';
 import { useAuth } from '@/features/auth';
@@ -13,6 +15,8 @@ import { KeyboardAwareScrollView } from '@/platform/keyboard';
 import { continuousCorners, layout, radius, typeScale, useTokens } from '@/theme';
 
 const MIN_LEN = 8;
+
+type PasswordField = 'old' | 'new' | 'confirm';
 
 /** Account password update — pushed from 我的. */
 export function ChangePasswordScreen() {
@@ -27,6 +31,14 @@ export function ChangePasswordScreen() {
   const [confirm, setConfirm] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Each field has its own eye, as on sign-in.
+  const [shown, setShown] = useState<Record<PasswordField, boolean>>({
+    old: false,
+    new: false,
+    confirm: false,
+  });
+  const newRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const confirmRef = useRef<ComponentRef<typeof TextInput>>(null);
 
   const goBack = () => {
     if (router.canGoBack()) {
@@ -40,6 +52,7 @@ export function ChangePasswordScreen() {
   // 52pt minimum so the row grows with Dynamic Type.
   const fieldStyle = [
     styles.field,
+    styles.fieldWithIcon,
     {
       color: tokens.textBody,
       backgroundColor: tokens.overlaySubtle,
@@ -77,6 +90,22 @@ export function ChangePasswordScreen() {
 
   const canSubmit = oldPassword.length > 0 && newPassword.length > 0 && confirm.length > 0 && !busy;
 
+  const visibilityToggle = (field: PasswordField) => (
+    <View style={styles.fieldIcon}>
+      <IconButton
+        label={shown[field] ? strings.a11y.hidePassword : strings.a11y.showPassword}
+        testID={`password-${field}-toggle`}
+        onPress={() => setShown(prev => ({ ...prev, [field]: !prev[field] }))}
+      >
+        {shown[field] ? (
+          <EyeOff width={20} height={20} color={tokens.textTertiary} />
+        ) : (
+          <Eye width={20} height={20} color={tokens.textTertiary} />
+        )}
+      </IconButton>
+    </View>
+  );
+
   return (
     <View style={[styles.screen, { backgroundColor: tokens.bg }]}>
       <SafeAreaView edges={TOP_EDGES} style={styles.safe}>
@@ -90,57 +119,81 @@ export function ChangePasswordScreen() {
           <Text style={[styles.label, { color: tokens.textTertiary }]}>
             {strings.password.oldPassword}
           </Text>
-          <TextInput
-            value={oldPassword}
-            onChangeText={text => {
-              setOldPassword(text);
-              setError(null);
-            }}
-            secureTextEntry
-            autoCapitalize="none"
-            autoCorrect={false}
-            autoComplete="current-password"
-            textContentType="password"
-            accessibilityLabel={strings.password.oldPassword}
-            testID="password-old"
-            style={fieldStyle}
-          />
+          <View style={styles.fieldWrap}>
+            <TextInput
+              value={oldPassword}
+              onChangeText={text => {
+                setOldPassword(text);
+                setError(null);
+              }}
+              secureTextEntry={!shown.old}
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete="current-password"
+              textContentType="password"
+              accessibilityLabel={strings.password.oldPassword}
+              testID="password-old"
+              autoFocus
+              returnKeyType="next"
+              submitBehavior="submit"
+              onSubmitEditing={() => newRef.current?.focus()}
+              style={fieldStyle}
+            />
+            {visibilityToggle('old')}
+          </View>
           <Text style={[styles.label, { color: tokens.textTertiary }]}>
             {strings.password.newPassword}
           </Text>
-          <TextInput
-            value={newPassword}
-            onChangeText={text => {
-              setNewPassword(text);
-              setError(null);
-            }}
-            secureTextEntry
-            autoCapitalize="none"
-            autoCorrect={false}
-            autoComplete="new-password"
-            textContentType="newPassword"
-            accessibilityLabel={strings.password.newPassword}
-            testID="password-new"
-            style={fieldStyle}
-          />
+          <View style={styles.fieldWrap}>
+            <TextInput
+              ref={newRef}
+              value={newPassword}
+              onChangeText={text => {
+                setNewPassword(text);
+                setError(null);
+              }}
+              secureTextEntry={!shown.new}
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete="new-password"
+              textContentType="newPassword"
+              accessibilityLabel={strings.password.newPassword}
+              testID="password-new"
+              returnKeyType="next"
+              submitBehavior="submit"
+              onSubmitEditing={() => confirmRef.current?.focus()}
+              style={fieldStyle}
+            />
+            {visibilityToggle('new')}
+          </View>
           <Text style={[styles.label, { color: tokens.textTertiary }]}>
             {strings.password.confirmPassword}
           </Text>
-          <TextInput
-            value={confirm}
-            onChangeText={text => {
-              setConfirm(text);
-              setError(null);
-            }}
-            secureTextEntry
-            autoCapitalize="none"
-            autoCorrect={false}
-            autoComplete="new-password"
-            textContentType="newPassword"
-            accessibilityLabel={strings.password.confirmPassword}
-            testID="password-confirm"
-            style={fieldStyle}
-          />
+          <View style={styles.fieldWrap}>
+            <TextInput
+              ref={confirmRef}
+              value={confirm}
+              onChangeText={text => {
+                setConfirm(text);
+                setError(null);
+              }}
+              secureTextEntry={!shown.confirm}
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete="new-password"
+              textContentType="newPassword"
+              accessibilityLabel={strings.password.confirmPassword}
+              testID="password-confirm"
+              returnKeyType="done"
+              onSubmitEditing={() => {
+                if (canSubmit) {
+                  void submit();
+                }
+              }}
+              style={fieldStyle}
+            />
+            {visibilityToggle('confirm')}
+          </View>
           {error ? (
             <Text
               accessibilityRole="alert"
@@ -153,6 +206,7 @@ export function ChangePasswordScreen() {
           <PressableScale
             accessibilityRole="button"
             accessibilityLabel={strings.password.submit}
+            accessibilityState={{ busy, disabled: !canSubmit }}
             testID="password-submit"
             disabled={!canSubmit}
             scaleTo={0.98}
@@ -205,6 +259,19 @@ const styles = StyleSheet.create({
     ...continuousCorners,
     paddingHorizontal: 16,
     paddingVertical: 12,
+  },
+  fieldWrap: {
+    justifyContent: 'center',
+  },
+  fieldWithIcon: {
+    paddingRight: 46,
+  },
+  fieldIcon: {
+    position: 'absolute',
+    right: 2,
+    top: 0,
+    bottom: 0,
+    justifyContent: 'center',
   },
   error: {
     ...typeScale.footnote,
