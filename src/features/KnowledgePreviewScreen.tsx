@@ -2,12 +2,13 @@ import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
-import { CloudOff, FileText } from 'lucide-react-native';
+import { FileText } from 'lucide-react-native';
 
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
-import { EmptyState, SkeletonList } from '@/components/ListStates';
+import { EmptyState, LoadErrorState, RefreshNotice, SkeletonList } from '@/components/ListStates';
 import { MarkdownDocument } from '@/components/MarkdownDocument';
 import { KnowledgeApi } from '@/core/api/knowledge';
+import { classifyLoadError, type LoadErrorKind } from '@/core/api/load-error';
 import { useAuth } from '@/features/auth';
 import {
   useGatedLoad,
@@ -15,7 +16,7 @@ import {
   type TransitionAwareNavigation,
 } from '@/features/use-transition-gate';
 import { useI18n } from '@/i18n/I18nProvider';
-import { layout, useTokens } from '@/theme';
+import { layout, typeScale, useTokens, useReadableGutters } from '@/theme';
 import { isMarkdownFileName } from '@/utils/knowledge-tree';
 import { firstRouteParam } from '@/utils/route-params';
 
@@ -30,6 +31,7 @@ export function KnowledgePreviewScreen() {
   const router = useRouter();
   const navigation = useNavigation<TransitionAwareNavigation>();
   const insets = useSafeAreaInsets();
+  const gutters = useReadableGutters();
   // The document fetch waits out the push so its render (markdown-scale
   // text) can never land mid-transition.
   const { waitSettled } = useTransitionGate(navigation);
@@ -43,7 +45,7 @@ export function KnowledgePreviewScreen() {
   const title = firstRouteParam(params.title) || strings.knowledge.title;
 
   const [text, setText] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [loadError, setLoadError] = useState<LoadErrorKind | null>(null);
   const [pending, setPending] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const requestSeq = useRef(0);
@@ -54,7 +56,7 @@ export function KnowledgePreviewScreen() {
     return (async () => {
       if (!kbId || !docId) {
         if (seq === requestSeq.current) {
-          setFailed(true);
+          setLoadError('notFound');
           setPending(false);
           setRefreshing(false);
         }
@@ -66,12 +68,12 @@ export function KnowledgePreviewScreen() {
           return;
         }
         setText(next);
-        setFailed(false);
-      } catch {
+        setLoadError(null);
+      } catch (error) {
         if (seq !== requestSeq.current) {
           return;
         }
-        setFailed(true);
+        setLoadError(classifyLoadError(error));
       } finally {
         if (seq === requestSeq.current) {
           setPending(false);
@@ -108,17 +110,13 @@ export function KnowledgePreviewScreen() {
   let body: ReactNode;
   if (pending && text === null) {
     body = <SkeletonList rows={6} />;
-  } else if (failed && text === null) {
+  } else if (text === null) {
     body = (
-      <EmptyState
-        icon={<CloudOff size={26} color={tokens.textTertiary} />}
+      <LoadErrorState
         title={strings.knowledge.previewError}
-        hint={strings.knowledge.errorHint}
-        action={{
-          label: strings.chat.crashRetry,
-          onPress: retry,
-          testID: 'knowledge-preview-retry',
-        }}
+        error={loadError ?? 'other'}
+        onRetry={retry}
+        retryTestID="knowledge-preview-retry"
       />
     );
   } else if (!trimmed) {
@@ -145,7 +143,7 @@ export function KnowledgePreviewScreen() {
       <SafeAreaView edges={TOP_EDGES} style={styles.safe}>
         <ScreenHeader title={title} onBack={goBack} />
         <ScrollView
-          contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}
+          contentContainerStyle={[styles.content, gutters, { paddingBottom: insets.bottom + 24 }]}
           showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}
           refreshControl={
@@ -156,6 +154,11 @@ export function KnowledgePreviewScreen() {
             />
           }
         >
+          {text !== null && loadError !== null ? (
+            <View style={styles.notice}>
+              <RefreshNotice onRetry={onRefresh} testID="knowledge-preview-refresh-failed" />
+            </View>
+          ) : null}
           {body}
         </ScrollView>
       </SafeAreaView>
@@ -172,4 +175,5 @@ const styles = StyleSheet.create({
     flexGrow: 1,
   },
   dimmed: { opacity: 0.55 },
+  notice: { marginBottom: 12 },
 });

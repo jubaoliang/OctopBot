@@ -5,3 +5,4 @@ export * from './motion';
 export * from './useStackAnimation';
 export * from './useAccessibilityTextSize';
 export { ThemeProvider, useTheme, useTokens } from './ThemeProvider';
+export * from './useAdaptiveLayout';

@@ -1,5 +1,7 @@
 import type { ViewStyle, TextStyle } from 'react-native';
 
+import { CODE_FONT } from './code-font';
+
 /**
  * Semantic design tokens for OctopBot.
  *
@@ -138,8 +140,9 @@ export const UI_FONT = 'Google Sans';
 /**
  * The iOS text-style ramp (size/leading at the default Dynamic Type size),
  * set in the product face. Components vary fontWeight on top of these and the
- * family follows; only code fences and inline code leave it for `CODE_FONT`.
+ * family follows; only code leaves it for `CODE_FONT`.
  * `reading` is `body` with looser leading for multi-line CJK message text.
+ * `codeBody` is fence text: near-body monospace with roomy leading.
  */
 export type TypeStyleName =
   | 'largeTitle'
@@ -153,9 +156,10 @@ export type TypeStyleName =
   | 'subheadline'
   | 'footnote'
   | 'caption1'
-  | 'caption2';
+  | 'caption2'
+  | 'codeBody';
 
-export type TypeScale = Record<TypeStyleName, TextStyle & { lineHeight: number }>;
+export type TypeScale = Record<TypeStyleName, TextStyle & { fontSize: number; lineHeight: number }>;
 
 export const typeScale: TypeScale = {
   largeTitle: { fontFamily: UI_FONT, fontSize: 34, lineHeight: 41, fontWeight: '700' },
@@ -170,7 +174,24 @@ export const typeScale: TypeScale = {
   footnote: { fontFamily: UI_FONT, fontSize: 13, lineHeight: 18, fontWeight: '400' },
   caption1: { fontFamily: UI_FONT, fontSize: 12, lineHeight: 16, fontWeight: '400' },
   caption2: { fontFamily: UI_FONT, fontSize: 11, lineHeight: 13, fontWeight: '400' },
+  codeBody: { fontFamily: CODE_FONT, fontSize: 14, lineHeight: 21, fontWeight: '400' },
 };
+
+/**
+ * A type style grown by `factor` — the reader's chat text size. Size and
+ * leading scale together and round to whole points; the OS font scale still
+ * applies on top when the text renders.
+ */
+export function scaleType<T extends TextStyle>(style: T, factor: number): T {
+  if (factor === 1) {
+    return style;
+  }
+  return {
+    ...style,
+    fontSize: style.fontSize === undefined ? undefined : Math.round(style.fontSize * factor),
+    lineHeight: style.lineHeight === undefined ? undefined : Math.round(style.lineHeight * factor),
+  };
+}
 
 /**
  * Motion constants shared by every animated component, so press feedback
@@ -184,6 +205,12 @@ export const motion = {
   /** Sheets and the drawer (ms). */
   sheet: 300,
 } as const;
+
+/**
+ * Opacity of a control that cannot be used right now: clearly receded, but
+ * still legible so the user can tell what would become available.
+ */
+export const disabledOpacity = 0.4;
 
 export type ThemeMode = 'light' | 'dark';
 
