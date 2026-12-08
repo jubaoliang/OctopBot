@@ -9,6 +9,7 @@ import { useCalendarSync } from '@/features/calendar-sync-context';
 import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
 import { openAppSettings } from '@/platform/linking';
+import { useTabBarFootprint } from '@/platform/tab-bar';
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { telephony } from '@/platform/telephony';
 import {
