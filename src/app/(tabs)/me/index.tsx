@@ -10,10 +10,17 @@ import { useAuth } from '@/features/auth';
 import { useAppShell } from '@/features/app-shell';
 import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
-import { continuousCorners, layout, radius, typeScale, useTokens } from '@/theme';
+import {
+  continuousCorners,
+  layout,
+  radius,
+  typeScale,
+  useTokens,
+  useReadableGutters,
+} from '@/theme';
 
 /**
- * 我的 — account hub: profile header, change password, entry to Settings,
+ * 我的 — account hub: profile header, change password, token usage, entry to Settings,
  * sign-out. App preferences live on the Settings screen (drawer + this
  * Settings row). The profile block carries who is signed in and to which
  * server, so the account rows below never have to repeat it.
@@ -25,6 +32,7 @@ export default function MeScreen() {
   const { baseUrl, user, logout } = useAuth();
   const router = useRouter();
   const tabBarFootprint = useTabBarFootprint();
+  const gutters = useReadableGutters();
   const username = user?.username ?? strings.me.notLoggedIn;
 
   const confirmLogout = () => {
@@ -41,7 +49,7 @@ export default function MeScreen() {
         <ScreenHeader title={strings.me.title} onMenu={openDrawer} />
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={[styles.content, { paddingBottom: tabBarFootprint }]}
+          contentContainerStyle={[styles.content, gutters, { paddingBottom: tabBarFootprint }]}
           showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}
         >
@@ -77,6 +85,12 @@ export default function MeScreen() {
               disclosure
               testID="me-change-password"
               onPress={() => router.push('/change-password')}
+            />
+            <SettingsRow
+              title={strings.usage.title}
+              disclosure
+              testID="me-usage"
+              onPress={() => router.push('/usage')}
             />
             <SettingsRow
               title={strings.me.settings}
