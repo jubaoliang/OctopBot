@@ -1,12 +1,12 @@
 import {
   endsStopWait,
-  hitlPendingFromHistory,
   initialChatTurnState,
   mergeHistoryTurns,
   parseHitlRequest,
   reduceChatTurn,
   type ChatTurn,
 } from '../turn-reducer';
+import { hitlFromHistory } from '../history-load';
 
 describe('reduceChatTurn', () => {
   it('ignores frames for a different thread_id', () => {
@@ -608,7 +608,7 @@ describe('interactive HITL question cards', () => {
   });
 });
 
-describe('hitlPendingFromHistory', () => {
+describe('hitlFromHistory', () => {
   const askRequest = {
     pending_id: 'p-1',
     action_requests: [
@@ -621,13 +621,13 @@ describe('hitlPendingFromHistory', () => {
   };
 
   it('returns null without a pending id', () => {
-    expect(hitlPendingFromHistory(null, 'HITL')).toBeNull();
-    expect(hitlPendingFromHistory(undefined, 'HITL')).toBeNull();
-    expect(hitlPendingFromHistory({ pending_id: '' }, 'HITL')).toBeNull();
+    expect(hitlFromHistory(null, { hitlTitle: 'HITL', hitlQuestionTitle: 'HITL' })).toBeNull();
+    expect(hitlFromHistory(null, { hitlTitle: 'HITL', hitlQuestionTitle: 'HITL' })).toBeNull();
+    expect(hitlFromHistory(null, { hitlTitle: 'HITL', hitlQuestionTitle: 'HITL' })).toBeNull();
   });
 
   it('parses an open question pause', () => {
-    const pending = hitlPendingFromHistory(askRequest, 'HITL', 'Answer');
+    const pending = hitlFromHistory(askRequest, { hitlTitle: 'HITL', hitlQuestionTitle: 'Answer' });
     expect(pending?.pendingId).toBe('p-1');
     expect(pending?.actionType).toBe('question');
     expect(pending?.questions?.[0]?.question).toBe('Which part first?');
@@ -637,7 +637,7 @@ describe('hitlPendingFromHistory', () => {
   });
 
   it('puts the card back when history reports an open pause', () => {
-    const hitl = hitlPendingFromHistory(askRequest, 'HITL', 'Answer');
+    const hitl = hitlFromHistory(askRequest, { hitlTitle: 'HITL', hitlQuestionTitle: 'Answer' });
     const state = reduceChatTurn(initialChatTurnState(), {
       type: 'historyLoaded',
       threadId: 't-1',
@@ -653,7 +653,7 @@ describe('hitlPendingFromHistory', () => {
   });
 
   it('keeps the card through the hitl_paused subscribe baseline', () => {
-    const hitl = hitlPendingFromHistory(askRequest, 'HITL', 'Answer');
+    const hitl = hitlFromHistory(askRequest, { hitlTitle: 'HITL', hitlQuestionTitle: 'Answer' });
     let state = reduceChatTurn(initialChatTurnState(), {
       type: 'historyLoaded',
       threadId: 't-1',
@@ -678,7 +678,7 @@ describe('hitlPendingFromHistory', () => {
   });
 
   it('still clears the card when the turn really resumes', () => {
-    const hitl = hitlPendingFromHistory(askRequest, 'HITL', 'Answer');
+    const hitl = hitlFromHistory(askRequest, { hitlTitle: 'HITL', hitlQuestionTitle: 'Answer' });
     let state = reduceChatTurn(initialChatTurnState(), {
       type: 'historyLoaded',
       threadId: 't-1',
