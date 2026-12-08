@@ -1,11 +1,20 @@
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  ActivityIndicator,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import { useEffect, useRef, useState } from 'react';
 import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated';
 import { Svg, Path, Rect } from 'react-native-svg';
-import { File, X } from 'lucide-react-native';
+import { File, RotateCw, X } from 'lucide-react-native';
 
 import { IconButton } from '@/components/IconButton';
 import { IconMic } from '@/components/icons';
+import { PressableScale } from '@/components/PressableScale';
 import { AttachButton } from '@/platform/attach-button';
 import type { AttachSource, PendingAttachment } from '@/core/api/attachments';
 import type { TurnAttachment } from '@/core/api/types';
@@ -16,6 +25,7 @@ import { haptics } from '@/platform/haptics';
 import { RemoteImage } from '@/platform/remote-image';
 import { EASE_OUT, continuousCorners, layout, motion, radius, typeScale, useTokens } from '@/theme';
 import { SYSTEM_CHROME } from '@/platform/system-chrome';
+import { composerMaxHeight } from '@/utils/composer-metrics';
 
 interface ChatInputProps {
   /**
@@ -32,8 +42,12 @@ interface ChatInputProps {
   /** Chips above the field; the screen owns upload state. */
   pendingAttachments?: PendingAttachment[];
   onRemovePending?: (id: string) => void;
+  /** Tapping a failed chip uploads it again. Omit and failed chips only show the hint. */
+  onRetryPending?: (id: string) => void;
   /** Shown while a turn is streaming — cancels the active turn. */
   onStop?: () => void;
+  /** A stop is in flight: stop shows a busy spinner and ignores further taps. */
+  stopping?: boolean;
   /**
    * A reply is running. The field stays editable and send still sends (the
    * screen queues the draft). Stop takes the trailing slot while the field
@@ -77,11 +91,13 @@ const INPUT_PAD_V = 3;
 export function ChatInput({
   onSend,
   onStop,
+  stopping = false,
   streaming = false,
   canSend = true,
   onPickImages,
   pendingAttachments,
   onRemovePending,
+  onRetryPending,
   initialText,
   restoreToken = 0,
   restoreText = '',
@@ -89,6 +105,14 @@ export function ChatInput({
   const t = useTokens();
   const { t: strings } = useI18n();
   const reduceMotion = useReducedMotion();
+  // Dynamic Type scales the lines inside the field, so its cap scales too.
+  const { fontScale, height: windowHeight } = useWindowDimensions();
+  const inputMaxHeight = composerMaxHeight({
+    lineHeight: LINE_HEIGHT,
+    fontScale,
+    windowHeight,
+    padding: INPUT_PAD_V,
+  });
   const [text, setText] = useState(initialText ?? '');
   const [appliedRestore, setAppliedRestore] = useState(0);
   const baseBeforeVoice = useRef('');
@@ -151,11 +175,19 @@ export function ChatInput({
   };
 
   const stop = () => {
+    // A repeated tap while the stop is in flight does nothing, so it gets no haptic.
+    if (stopping) {
+      return;
+    }
     haptics.impact('medium');
     onStop?.();
   };
 
   const onMic = () => {
+    // The tap is ignored while a recording is being transcribed.
+    if (voice.transcribing && !voice.recording) {
+      return;
+    }
     haptics.impact('light');
     voice.toggle();
   };
@@ -169,13 +201,19 @@ export function ChatInput({
       return (
         <Animated.View key="stop" entering={swapEntering}>
           <IconButton
-            label={strings.a11y.stop}
+            label={stopping ? strings.a11y.stopping : strings.a11y.stop}
             testID="composer-stop"
             size={GLYPH_FRAME}
+            disabled={stopping}
+            busy={stopping}
             onPress={stop}
           >
             <View style={[styles.sendDisc, { backgroundColor: t.textPrimary }]}>
-              <StopGlyph color={t.textInverse} />
+              {stopping ? (
+                <ActivityIndicator size="small" color={t.textInverse} />
+              ) : (
+                <StopGlyph color={t.textInverse} />
+              )}
             </View>
           </IconButton>
         </Animated.View>
@@ -185,9 +223,10 @@ export function ChatInput({
       return (
         <Animated.View key="mic-active" entering={swapEntering}>
           <IconButton
-            label={strings.a11y.voice}
+            label={voice.recording ? strings.a11y.stopVoice : strings.a11y.voice}
             testID="composer-voice"
             size={GLYPH_FRAME}
+            busy={voice.transcribing}
             onPress={onMic}
           >
             <View style={[styles.sendDisc, { backgroundColor: t.danger }]}>
@@ -202,13 +241,19 @@ export function ChatInput({
         <Animated.View key="send" entering={swapEntering} style={styles.trailingPair}>
           {streaming ? (
             <IconButton
-              label={strings.a11y.stop}
+              label={stopping ? strings.a11y.stopping : strings.a11y.stop}
               testID="composer-stop"
               size={GLYPH_FRAME}
+              disabled={stopping}
+              busy={stopping}
               onPress={stop}
             >
               <View style={[styles.sendDisc, { backgroundColor: t.fill }]}>
-                <StopGlyph color={t.textPrimary} />
+                {stopping ? (
+                  <ActivityIndicator size="small" color={t.textPrimary} />
+                ) : (
+                  <StopGlyph color={t.textPrimary} />
+                )}
               </View>
             </IconButton>
           ) : null}
@@ -280,9 +325,21 @@ export function ChatInput({
                     : undefined
               }
               onRemove={onRemovePending}
+              onRetry={onRetryPending}
+              retryLabel={strings.attachments.retryUpload(item.filename)}
             />
           ))}
         </ScrollView>
+      ) : null}
+      {failed ? (
+        // Says why send is dimmed while a failed chip is still in the tray.
+        <Text
+          testID="composer-failed-hint"
+          accessibilityLiveRegion="polite"
+          style={[styles.failedHint, { color: t.textSecondary }]}
+        >
+          {strings.attachments.failedHint}
+        </Text>
       ) : null}
       <View style={styles.bar}>
         {onPickImages ? <AttachButton onPick={onPickImages} disabled={voice.busy} /> : null}
@@ -294,7 +351,7 @@ export function ChatInput({
           ]}
         >
           <TextInput
-            style={[styles.input, { color: t.textBody }]}
+            style={[styles.input, { color: t.textBody, maxHeight: inputMaxHeight }]}
             // Android reserves extra font padding above and below the line, so
             // the box measured for one line is taller than the line itself and
             // the placeholder gets clipped. The prop is native-only and missing
@@ -313,12 +370,11 @@ export function ChatInput({
             selectionColor={t.accent}
             value={text}
             onChangeText={setText}
+            // Return adds a line, as in Messages; the send button sends.
             multiline
-            returnKeyType="send"
-            submitBehavior="submit"
+            submitBehavior="newline"
             autoFocus={!!initialText}
             editable={!voice.busy}
-            onSubmitEditing={submit}
             testID="composer-input"
           />
         </View>
@@ -333,11 +389,15 @@ function PendingChip({
   removeLabel,
   statusLabel,
   onRemove,
+  onRetry,
+  retryLabel,
 }: {
   item: PendingAttachment;
   removeLabel: string;
   statusLabel?: string;
   onRemove?: (id: string) => void;
+  onRetry?: (id: string) => void;
+  retryLabel: string;
 }) {
   const t = useTokens();
   return (
@@ -375,7 +435,20 @@ function PendingChip({
           <ActivityIndicator color={t.textInverse} />
         </View>
       ) : null}
-      {item.status === 'failed' ? (
+      {item.status === 'failed' && onRetry ? (
+        <PressableScale
+          accessibilityRole="button"
+          accessibilityLabel={retryLabel}
+          testID={`composer-pending-retry-${item.id}`}
+          onPress={() => {
+            haptics.selection();
+            onRetry(item.id);
+          }}
+          style={[styles.thumbOverlay, { backgroundColor: t.dangerSoft }]}
+        >
+          <RotateCw size={20} color={t.danger} />
+        </PressableScale>
+      ) : item.status === 'failed' ? (
         <View style={[styles.thumbOverlay, { backgroundColor: t.dangerSoft }]}>
           <Text style={[styles.failedMark, { color: t.danger }]}>!</Text>
         </View>
@@ -521,6 +594,11 @@ const styles = StyleSheet.create({
   failedMark: {
     ...typeScale.headline,
   },
+  failedHint: {
+    ...typeScale.footnote,
+    paddingHorizontal: 12,
+    paddingTop: 6,
+  },
   chipRemove: {
     position: 'absolute',
     top: -6,
@@ -539,8 +617,7 @@ const styles = StyleSheet.create({
     flexGrow: 0,
     flexShrink: 0,
     ...typeScale.body,
-    // Five lines of body text, then the field scrolls.
-    maxHeight: LINE_HEIGHT * 5 + 2 * INPUT_PAD_V,
+    // maxHeight is set per render from the font scale (composerMaxHeight).
     minHeight: GLYPH_FRAME,
     paddingTop: INPUT_PAD_V,
     paddingBottom: INPUT_PAD_V,

@@ -12,6 +12,7 @@ import { SuggestionPill } from '@/components/ChatPieces';
 import { AgentAvatar } from '@/components/AgentAvatar';
 import { ListGroup, ListRow } from '@/components/List';
 import { PressableScale } from '@/components/PressableScale';
+import { EmptyState, SkeletonList } from '@/components/ListStates';
 import { RiseIn } from '@/components/RiseIn';
 import type { AgentSummary, TurnAttachment } from '@/core/api/types';
 import { AgentsApi } from '@/core/api/agents';
@@ -58,6 +59,10 @@ export default function ChatHomeScreen() {
   const tabBarFootprint = useTabBarFootprint();
 
   const [agents, setAgents] = useState<AgentSummary[]>([]);
+  // The picker tells a list still loading, a failed request and an empty
+  // server apart; bumping `rosterAttempt` loads the list again.
+  const [rosterStatus, setRosterStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [rosterAttempt, setRosterAttempt] = useState(0);
   const [selected, setSelected] = useState<AgentSummary | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [prompts, setPrompts] = useState<QuickPromptChoice[]>([]);
@@ -202,14 +207,22 @@ export default function ChatHomeScreen() {
 
           setSelected(prev => prev ?? pick);
         }
+        setRosterStatus('ready');
       } catch {
-        // Roster stays empty; picker shows the error-free empty state.
+        if (!cancelled) {
+          setRosterStatus('error');
+        }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [ready, user, httpClient]);
+  }, [ready, user, httpClient, rosterAttempt]);
+
+  const retryRoster = () => {
+    setRosterStatus('loading');
+    setRosterAttempt(attempt => attempt + 1);
+  };
 
   const grouped = useMemo(
     () => groupExpertsByConnection(agents, strings.experts.localGroup),
@@ -319,9 +332,12 @@ export default function ChatHomeScreen() {
     attachments?: TurnAttachment[],
     mode: 'send' | 'draft' = 'send',
     handedOffIds?: string[],
-  ) => {
+  ): boolean => {
+    // No expert yet (still loading, failed, or none on the server): keep the
+    // draft and let the picker say why.
     if (!selected) {
-      return;
+      setPickerOpen(true);
+      return false;
     }
     // Attachments hand off in memory — never through route params.
     const hasAttachments = attachments !== undefined && attachments.length > 0;
@@ -343,6 +359,7 @@ export default function ChatHomeScreen() {
         ...(handoff ? { handoff } : { prompt: promptText }),
       },
     });
+    return true;
   };
 
   // "New conversation" on the blank chat home: reset in place and let the
@@ -484,9 +501,11 @@ export default function ChatHomeScreen() {
                     attachmentFlow.pending.filter(p => p.status === 'ready').map(p => p.id),
                   )
                 }
+                canSend={selected !== null}
                 onPickImages={selected ? attachmentFlow.pick : undefined}
                 pendingAttachments={attachmentFlow.pending}
                 onRemovePending={attachmentFlow.remove}
+                onRetryPending={attachmentFlow.retry}
               />
             </View>
           )}
@@ -528,6 +547,19 @@ export default function ChatHomeScreen() {
                   ))}
                 </ListGroup>
               ))
+            ) : rosterStatus === 'loading' ? (
+              <SkeletonList rows={3} />
+            ) : rosterStatus === 'error' ? (
+              <EmptyState
+                inline
+                title={strings.chatHome.expertsFailed}
+                hint={strings.chatHome.expertsFailedHint}
+                action={{
+                  label: strings.chatHome.expertsRetry,
+                  onPress: retryRoster,
+                  testID: 'expert-retry',
+                }}
+              />
             ) : (
               <Text style={[styles.sheetEmpty, { color: tokens.textSecondary }]}>
                 {strings.chatHome.noExperts}

@@ -1707,7 +1707,9 @@ export default function ThreadScreen() {
               onPickImages={attachmentFlow.pick}
               pendingAttachments={attachmentFlow.pending}
               onRemovePending={attachmentFlow.remove}
+              onRetryPending={attachmentFlow.retry}
               onStop={stop}
+              stopping={chat.stopRequested}
               streaming={chat.streaming || chat.stopRequested}
               initialText={draftText ?? undefined}
               restoreToken={restore?.token ?? 0}

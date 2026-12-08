@@ -16,6 +16,8 @@ interface IconButtonProps {
   size?: number;
   testID?: string;
   disabled?: boolean;
+  /** Work is in flight (a stop being confirmed, speech being transcribed). */
+  busy?: boolean;
 }
 
 /** Icon-only button with a guaranteed 44pt touch target and circular highlight on press. */
@@ -26,6 +28,7 @@ export function IconButton({
   size = layout.hitTarget,
   testID,
   disabled,
+  busy,
 }: IconButtonProps) {
   const t = useTokens();
   const slop = Math.max(0, (layout.hitTarget - size) / 2);
@@ -34,6 +37,7 @@ export function IconButton({
     <PressableScale
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityState={busy ? { busy: true } : undefined}
       testID={testID}
       disabled={disabled}
       onPress={onPress}
