@@ -1626,17 +1626,19 @@ export default function ThreadScreen() {
               data={chat.turns}
               keyExtractor={turnKey}
               renderItem={renderTurn}
-              ListHeaderComponent={historyBanner}
               ItemSeparatorComponent={TurnSeparator}
               // Always present (renders nothing without older rows) so the
               // header offset maintainVisibleContentPosition applies is stable.
               ListHeaderComponent={
-                <OlderHistoryHeader
-                  state={olderState}
-                  label={strings.chat.showEarlier}
-                  loadingLabel={strings.chat.loadingEarlier}
-                  onPress={showEarlier}
-                />
+                <>
+                  {historyBanner}
+                  <OlderHistoryHeader
+                    state={olderState}
+                    label={strings.chat.showEarlier}
+                    loadingLabel={strings.chat.loadingEarlier}
+                    onPress={showEarlier}
+                  />
+                </>
               }
               ListFooterComponent={footer ?? undefined}
               ListEmptyComponent={
