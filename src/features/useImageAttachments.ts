@@ -65,8 +65,11 @@ export function useImageAttachments(agentId: string) {
   }, [agentId, sessionGeneration]);
 
   // Picked files by chip id, so a failed upload can be sent again without
-  // asking the user to pick the file a second time.
-  const sourcesRef = useRef(new Map<string, PickedImage>());
+  // asking the user to pick the file a second time. The scope says which
+  // expert + login the chip belongs to, so files of replaced chips are let go.
+  const sourcesRef = useRef(
+    new Map<string, { file: PickedImage; agentId: string; generation: number }>(),
+  );
 
   const patch = useCallback(
     (targetAgent: string, generation: number, id: string, next: Partial<PendingAttachment>) => {
@@ -128,7 +131,8 @@ export function useImageAttachments(agentId: string) {
         }
         return null;
       } catch (cause) {
-        if (stale()) {
+        // A chip removed while it uploaded gets no alert.
+        if (stale() || !sourcesRef.current.has(id)) {
           return null;
         }
         patch(scope.agentId, scope.sessionGeneration, id, { status: 'failed' });
@@ -197,7 +201,22 @@ export function useImageAttachments(agentId: string) {
             : items,
       }));
 
-      accepted.forEach((file, index) => sourcesRef.current.set(items[index].id, file));
+      // Chips of another expert or login were just replaced; let their files go.
+      for (const [id, source] of sourcesRef.current) {
+        if (
+          source.agentId !== startScope.agentId ||
+          source.generation !== startScope.sessionGeneration
+        ) {
+          sourcesRef.current.delete(id);
+        }
+      }
+      accepted.forEach((file, index) =>
+        sourcesRef.current.set(items[index].id, {
+          file,
+          agentId: startScope.agentId,
+          generation: startScope.sessionGeneration,
+        }),
+      );
       const failed = await Promise.all(
         accepted.map((file, index) => uploadOne(startScope, items[index].id, file)),
       );
@@ -220,10 +239,11 @@ export function useImageAttachments(agentId: string) {
   /** Uploads a failed chip's file again; a no-op when the file is no longer held. */
   const retry = useCallback(
     (id: string) => {
-      const file = sourcesRef.current.get(id);
-      if (!file) {
+      const source = sourcesRef.current.get(id);
+      if (!source) {
         return;
       }
+      const { file } = source;
       const scope = { ...scopeRef.current };
       patch(scope.agentId, scope.sessionGeneration, id, { status: 'uploading' });
       void uploadOne(scope, id, file).then(detail => {
@@ -249,6 +269,8 @@ export function useImageAttachments(agentId: string) {
    * composer) as ready chips — no re-upload, they live in the workspace. */
   const seed = useCallback(
     (attachments: TurnAttachment[]) => {
+      // Seeded chips replace every chip, and are already uploaded.
+      sourcesRef.current.clear();
       setState({
         agentId,
         generation: sessionGeneration,
