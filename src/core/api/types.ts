@@ -342,26 +342,6 @@ export interface AttachmentFrame {
   turn_id?: string;
 }
 
-/**
- * A file the assistant sent during a turn. Workspace files arrive as a
- * JWT-protected `url` (`workspace/download` or `media/preview`) with an
- * optional `path`; files the server could not copy into the workspace
- * arrive inline as base64 `data` (`tool_media.py`, `ws_channel.py`).
- */
-export interface AttachmentFrame {
-  type: 'attachment';
-  kind: 'image' | 'video' | 'audio' | 'file' | string;
-  url?: string;
-  preview_url?: string;
-  path?: string;
-  data?: string;
-  mime_type?: string;
-  filename?: string;
-  alt_text?: string;
-  thread_id?: string;
-  turn_id?: string;
-}
-
 export type ServerFrame =
   | { type: 'turn.started'; turn_id: string; seq: number; phase: string; thread_id?: string }
   | { type: 'turn.resumed'; thread_id?: string }
