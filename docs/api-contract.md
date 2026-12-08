@@ -41,15 +41,7 @@ Session restore: on launch the app checks a stored token with `GET /api/auth/me`
 | POST             | `/api/agents/{id}/read`                      | 204, clears unread.                                                                                                                                                                                                                  |
 | GET/PUT          | `/api/agents/{id}/tool-settings`             | Tool toggles.                                                                                                                                                                                                                        |
 
-<<<<<<< HEAD
-=======
-List rows and `GET /api/agents/{id}` also carry `last_error` (why the last start failed) and, since 1.0.3b5, `is_owner`. `start` / `stop` / `reload` and `status` are owner-or-admin (403 `FORBIDDEN`); `start` waits for the load and answers 204 even when it fails — the row then reads `state:"failed"` with the reason in `last_error`.
 
-`POST /api/agents` (the app's quick create) takes `{name, description?, system_prompt?, template_name?}` plus optional model / skills / knowledge fields the app leaves to the server defaults; the default model and the default `local_shell` backend come from the server and the user's policy. The app sends `template_name:"default"`, the blank template the web console also starts from (a server without it skips the copy). The server loads the runtime before answering, so the 201 row already reads `running` or `failed`; the app gives the call 60 s. `system_prompt` applies once the expert's first-reply onboarding (`BOOTSTRAP.md`) has finished. Errors: `AGENT_NAME_TAKEN` (same owner, same name), `AGENT_QUOTA_EXCEEDED`, `BACKEND_TYPE_NOT_ALLOWED`.
-
-`state` is the stored `last_state`: `created` / `starting` / `running` / `stopping` / `stopped` / `failed` (`unknown` when unset). The app treats `created` like `stopped`, polls `starting` / `stopping` every 2 s for about a minute, and only blocks the composer on a known non-running state.
-
->>>>>>> 0bf36c1 (feat(experts): quick-create an expert from the phone)
 ## Teams (`src/octop/api/routers/teams.py`) — new in 1.0.x
 
 `GET/POST /api/teams`, `GET/PATCH/DELETE /api/teams/{team_id}`. A team chats through the same `/api/agents/{team_id}/chat/ws`; member messages carry `agent_id`, wrap-up carries `team_wrapup`.
