@@ -27,6 +27,8 @@ Pinned server version: **Octop 1.0.3b4** (upstream `TencentCloud/Octop`, `develo
 
 Setup flow (`/api/setup/*`) exists for first-run bootstrap; the mobile app targets already-initialized instances and surfaces `SETUP_REQUIRED` (409 / 503 `{"setup_required":true}`) as "open the web console first".
 
+Session restore: on launch the app checks a stored token with `GET /api/auth/me`. Only 401 (`AUTH_FAILED` / `TOKEN_EXPIRED`) or 403 `USER_DISABLED` (also returned when the account no longer exists) ends the session; network errors, timeouts and 5xx keep it, using the profile cached from the last successful `/me` or login, and the check is retried in the background.
+
 ## Agents (`src/octop/api/routers/agents.py`)
 
 | Method           | Path                                         | Notes                                                                                                                                                                                                                                |
