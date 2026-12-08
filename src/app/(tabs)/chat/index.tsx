@@ -245,6 +245,7 @@ export default function ChatHomeScreen() {
   useEffect(() => {
     if (!selected) {
        
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- reset on the null branch only
       setPrompts([]);
       setWelcome(null);
       return;
