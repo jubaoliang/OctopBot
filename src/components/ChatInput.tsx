@@ -19,6 +19,7 @@ import { AttachButton } from '@/platform/attach-button';
 import type { AttachSource, PendingAttachment } from '@/core/api/attachments';
 import type { TurnAttachment } from '@/core/api/types';
 import { useVoiceInput } from '@/features/useVoiceInput';
+import { composerDrafts } from '@/features/composer-drafts';
 import { useI18n } from '@/i18n/I18nProvider';
 import { INPUT_TEXT_METRICS } from '@/platform/font-metrics';
 import { haptics } from '@/platform/haptics';
@@ -59,6 +60,8 @@ interface ChatInputProps {
   /** Seeds the field as an editable draft (suggestion-pill templates) and
    * focuses it so the user can complete the prompt before sending. */
   initialText?: string;
+  /** Persists unsent home/thread text across remounts. */
+  draftKey?: string;
   /**
    * Puts text back into the field. `token` changes on every restore so the
    * same words can return twice.
@@ -99,6 +102,7 @@ export function ChatInput({
   onRemovePending,
   onRetryPending,
   initialText,
+  draftKey,
   restoreToken = 0,
   restoreText = '',
 }: ChatInputProps) {
@@ -113,8 +117,36 @@ export function ChatInput({
     windowHeight,
     padding: INPUT_PAD_V,
   });
-  const [text, setText] = useState(initialText ?? '');
+  const [text, setText] = useState(
+    () => initialText ?? (draftKey ? composerDrafts.get(draftKey) : ''),
+  );
+  // Set once the user (or a seed) has put text in the field, so a draft that
+  // finishes loading late never overwrites it.
+  const edited = useRef(initialText !== undefined);
   const [appliedRestore, setAppliedRestore] = useState(0);
+
+  const updateText = (next: string) => {
+    edited.current = true;
+    setText(next);
+    if (draftKey) {
+      composerDrafts.set(draftKey, next);
+    }
+  };
+
+  useEffect(() => {
+    if (!draftKey || composerDrafts.hydrated()) {
+      return;
+    }
+    let cancelled = false;
+    void composerDrafts.whenHydrated().then(() => {
+      if (!cancelled && !edited.current) {
+        setText(composerDrafts.get(draftKey));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [draftKey]);
   const baseBeforeVoice = useRef('');
   // A withdrawn or edited draft comes back through a new token. Adjusting
   // state during render is how a prop change resets the field without an effect.
@@ -171,6 +203,9 @@ export function ChatInput({
       return;
     }
     setText('');
+    if (draftKey) {
+      composerDrafts.clear(draftKey);
+    }
     baseBeforeVoice.current = '';
   };
 
@@ -369,7 +404,7 @@ export function ChatInput({
             placeholderTextColor={t.textPlaceholder}
             selectionColor={t.accent}
             value={text}
-            onChangeText={setText}
+            onChangeText={updateText}
             // Return adds a line, as in Messages; the send button sends.
             multiline
             submitBehavior="newline"

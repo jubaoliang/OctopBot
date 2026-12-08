@@ -9,8 +9,10 @@ import { PressableScale } from '@/components/PressableScale';
 import { SegmentedControl } from '@/components/SegmentedControl';
 import { SettingsRow, SettingsSection, SettingsSwitchRow } from '@/components/Settings';
 import { VoiceApi } from '@/core/api/voice';
+import { CHAT_TEXT_SIZES, type ChatTextSize } from '@/core/chat-preferences';
 import type { ActiveVoice, VoiceProvider } from '@/core/api/types';
 import { useAuth } from '@/features/auth';
+import { useChatPreferences } from '@/features/chat-preferences-context';
 import { useNotifications } from '@/features/notifications-context';
 import {
   useGatedLoad,
@@ -21,7 +23,7 @@ import { useI18n, localeNames, type Locale, type UserLocaleMode } from '@/i18n/I
 import { formatAppVersion } from '@/platform/app-version';
 import { haptics } from '@/platform/haptics';
 import { openAppSettings } from '@/platform/linking';
-import { layout, palettes, useTheme, useTokens } from '@/theme';
+import { layout, palettes, useTheme, useTokens, useReadableGutters } from '@/theme';
 import { isLightColor } from '@/utils/color';
 import type { UserThemeMode } from '@/theme/ThemeProvider';
 
@@ -35,7 +37,7 @@ function supportsStt(provider: VoiceProvider): boolean {
 }
 
 /**
- * App preferences — appearance, language, optional STT chooser, licences.
+ * App preferences — appearance, language, chat, optional STT chooser, licences.
  * Opened from the drawer or 我的; not a tab.
  */
 export function SettingsScreen() {
@@ -43,6 +45,7 @@ export function SettingsScreen() {
   const { mode, setMode, resolvedMode, paletteId, setPaletteId } = useTheme();
   const { locale, localeMode, setLocaleMode, t: strings } = useI18n();
   const { user, httpClient } = useAuth();
+  const chatPreferences = useChatPreferences();
   const {
     enabled: notificationsEnabled,
     setEnabled: setNotificationsEnabled,
@@ -53,6 +56,7 @@ export function SettingsScreen() {
   const router = useRouter();
   const navigation = useNavigation<TransitionAwareNavigation>();
   const insets = useSafeAreaInsets();
+  const gutters = useReadableGutters();
   // The voice-provider fetch waits out the push so a fast LAN reply can
   // never land its render mid-transition.
   const { waitSettled } = useTransitionGate(navigation);
@@ -119,6 +123,11 @@ export function SettingsScreen() {
     { id: 'dark', label: strings.settings.modeDark },
   ];
 
+  const textSizes: { id: ChatTextSize; label: string }[] = CHAT_TEXT_SIZES.map(id => ({
+    id,
+    label: strings.settings.textSizeNames[id],
+  }));
+
   const languageModes: { id: UserLocaleMode; label: string; value?: string }[] = [
     {
       id: 'system',
@@ -141,7 +150,7 @@ export function SettingsScreen() {
       <SafeAreaView edges={TOP_EDGES} style={styles.safe}>
         <ScreenHeader title={strings.settings.title} onBack={goBack} />
         <ScrollView
-          contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}
+          contentContainerStyle={[styles.content, gutters, { paddingBottom: insets.bottom + 24 }]}
           showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}
         >
@@ -234,6 +243,42 @@ export function SettingsScreen() {
                 }}
               />
             ))}
+          </SettingsSection>
+
+          <SettingsSection title={strings.settings.chatTitle} footer={strings.settings.chatFooter}>
+            <SettingsSwitchRow
+              title={strings.settings.replyHaptics}
+              value={chatPreferences.replyHaptics}
+              onValueChange={next => {
+                haptics.selection();
+                chatPreferences.update({ replyHaptics: next });
+              }}
+              testID="settings-reply-haptics"
+            />
+            <SettingsSwitchRow
+              title={strings.settings.expandThinking}
+              value={chatPreferences.expandThinking}
+              onValueChange={next => {
+                haptics.selection();
+                chatPreferences.update({ expandThinking: next });
+              }}
+              last
+              testID="settings-expand-thinking"
+            />
+          </SettingsSection>
+
+          <SettingsSection
+            title={strings.settings.textSize}
+            footer={strings.settings.textSizeFooter}
+          >
+            <View style={styles.controlRow} testID="settings-text-size">
+              <SegmentedControl
+                options={textSizes}
+                value={chatPreferences.textSize}
+                onChange={textSize => chatPreferences.update({ textSize })}
+                accessibilityLabel={strings.settings.textSize}
+              />
+            </View>
           </SettingsSection>
 
           <SettingsSection
