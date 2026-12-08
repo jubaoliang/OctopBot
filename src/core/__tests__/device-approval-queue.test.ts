@@ -36,7 +36,11 @@ describe('device approval queue', () => {
     expect(approvalForThread([orphan], null)).toBeNull();
   });
 
-  it('lists requests no screen is presenting', () => {
-    expect(unpresentedApprovals([a, b, orphan], new Set(['c1']))).toEqual([b, orphan]);
+  it('lists requests whose thread is not on screen', () => {
+    expect(unpresentedApprovals([a, b, orphan], new Set(['thr_a']))).toEqual([b, orphan]);
+  });
+
+  it('holds back every request of a thread on screen, not only the one in its card', () => {
+    expect(unpresentedApprovals([a, a2, b], new Set(['thr_a']))).toEqual([b]);
   });
 });

@@ -307,13 +307,15 @@ export default function ThreadScreen() {
       playReplyHaptic('attention');
     }
   }, [deviceQueue, chat.threadId, chat.hitl, playReplyHaptic]);
-  // While focused, the card on screen keeps the app banner from repeating it.
-  const shownDeviceCallId = chat.hitl?.deviceCall?.callId ?? null;
-  const presentDeviceCall = deviceTools.present;
+  // While focused, this thread's calls wait for its inline card, so the app
+  // banner stays hidden for all of them — the route's id counts before the
+  // history load confirms it, so the banner does not flash on open.
+  const presentedThreadId = chat.threadId ?? existingThreadId;
+  const presentThread = deviceTools.present;
   useFocusEffect(
     useCallback(
-      () => (shownDeviceCallId ? presentDeviceCall(shownDeviceCallId) : undefined),
-      [shownDeviceCallId, presentDeviceCall],
+      () => (presentedThreadId ? presentThread(presentedThreadId) : undefined),
+      [presentedThreadId, presentThread],
     ),
   );
   const [connection, setConnection] = useState<ChatConnectionStatus>('idle');

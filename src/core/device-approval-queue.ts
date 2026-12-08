@@ -1,7 +1,7 @@
 /**
  * Waiting device-tool approvals. Pure TypeScript: the provider keeps the
  * queue in state, thread screens pick their own request, and the app banner
- * shows the first one no thread screen is presenting.
+ * shows the first one whose thread is not on screen.
  *
  * Requests are never replaced by a newer one; each leaves the queue only
  * when it is approved, denied, or times out.
@@ -43,10 +43,15 @@ export function approvalForThread<T extends QueuedApproval>(
   return queue.find(item => item.threadId === threadId) ?? null;
 }
 
-/** Requests no thread screen is showing — the banner surfaces these. */
+/**
+ * Requests whose thread is not on screen — the banner surfaces these.
+ * `presentedThreads` holds the ids of focused thread screens; every request
+ * for such a thread waits for that screen's inline card, even when an older
+ * request (or a server approval) occupies the card right now.
+ */
 export function unpresentedApprovals<T extends QueuedApproval>(
   queue: readonly T[],
-  presented: Pick<ReadonlySet<string>, 'has'>,
+  presentedThreads: Pick<ReadonlySet<string>, 'has'>,
 ): T[] {
-  return queue.filter(item => !presented.has(item.callId));
+  return queue.filter(item => item.threadId === null || !presentedThreads.has(item.threadId));
 }

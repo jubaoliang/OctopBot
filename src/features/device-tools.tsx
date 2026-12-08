@@ -45,7 +45,7 @@ export function DeviceToolsProvider({ children }: { children: ReactNode }) {
   // Mirrors `queue` synchronously so a double tap cannot answer a call twice.
   const queueRef = useRef<DeviceConfirmRequest[]>([]);
   const timersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
-  // Call id → number of focused thread screens showing its card.
+  // Thread id → number of focused thread screens showing that thread.
   const [presented, setPresented] = useState<ReadonlyMap<string, number>>(() => new Map());
 
   const stringsRef = useRef(strings);
@@ -225,15 +225,15 @@ export function DeviceToolsProvider({ children }: { children: ReactNode }) {
     [take, sendResult],
   );
 
-  const present = useCallback((callId: string) => {
+  const present = useCallback((threadId: string) => {
     const shift = (delta: number) =>
       setPresented(prev => {
         const next = new Map(prev);
-        const count = (prev.get(callId) ?? 0) + delta;
+        const count = (prev.get(threadId) ?? 0) + delta;
         if (count > 0) {
-          next.set(callId, count);
+          next.set(threadId, count);
         } else {
-          next.delete(callId);
+          next.delete(threadId);
         }
         return next;
       });

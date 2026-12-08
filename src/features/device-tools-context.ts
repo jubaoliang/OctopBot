@@ -16,15 +16,16 @@ export interface DeviceConfirmRequest {
 export interface DeviceToolsValue {
   /** Write/action calls waiting for approval, oldest first. */
   queue: DeviceConfirmRequest[];
-  /** Waiting calls no thread screen is showing; the app banner surfaces them. */
+  /** Waiting calls whose thread is not on screen; the app banner surfaces them. */
   unpresented: DeviceConfirmRequest[];
   approve: (callId: string) => void;
   cancel: (callId: string) => void;
   /**
-   * A focused thread screen reports the call whose card it shows, so the
-   * banner does not repeat it. Returns the release for blur/unmount.
+   * A focused thread screen reports its thread id, so the banner stays
+   * hidden for every call that thread owns. Returns the release for
+   * blur/unmount.
    */
-  present: (callId: string) => () => void;
+  present: (threadId: string) => () => void;
   /** Whether the device presence socket is connected. */
   online: boolean;
 }
