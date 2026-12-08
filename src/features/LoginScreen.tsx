@@ -7,13 +7,22 @@ import { ChevronLeft, Eye, EyeOff } from 'lucide-react-native';
 import { IconButton } from '@/components/IconButton';
 import { PressableHighlight } from '@/components/PressableHighlight';
 import { PressableScale } from '@/components/PressableScale';
+import { FORM_MAX_WIDTH } from '@/core/adaptive-layout';
 import { AuthApi } from '@/core/api/auth';
 import type { CaptchaConfig, MfaChallenge } from '@/core/api/types';
 import { OctopApiError } from '@/core/api/errors';
 import { defaultMfaStep, knownMfaMethods, type MfaStep } from '@/core/auth/mfa';
 import { captchaNeedsToken } from '@/core/captcha/widget';
+import { classifyHealthFailure, isHealthPayload } from '@/core/api/health-probe';
 import { HttpClient } from '@/core/api/http';
-import { cleartextAckStorageKey, isCleartext, normalizeBaseUrl } from '@/core/api/urls';
+import {
+  baseUrlCandidates,
+  cleartextAckStorageKey,
+  firstReachableBaseUrl,
+  isCleartext,
+  lastUsernameStorageKey,
+  serverHost,
+} from '@/core/api/urls';
 import {
   parseServerList,
   removeServer,
@@ -25,12 +34,22 @@ import { type SecureStorage } from '@/platform/secure-storage';
 import { LoginCaptcha, type LoginCaptchaHandle } from '@/features/LoginCaptcha';
 import { LoginFlowError, MfaRequiredError, useAuth } from '@/features/auth';
 import { useI18n } from '@/i18n/I18nProvider';
+import type { Dict } from '@/i18n/strings';
 import { ActionSheet } from '@/platform/action-sheet';
 import { haptics } from '@/platform/haptics';
 import { INPUT_TEXT_METRICS } from '@/platform/font-metrics';
 import { classifyFetchFailure } from '@/platform/network-failure';
 import { KeyboardAwareScrollView } from '@/platform/keyboard';
-import { EASE_OUT, continuousCorners, layout, motion, radius, typeScale, useTheme } from '@/theme';
+import {
+  EASE_OUT,
+  continuousCorners,
+  layout,
+  motion,
+  radius,
+  typeScale,
+  useReadableGutters,
+  useTheme,
+} from '@/theme';
 
 type Step = 'server' | 'credentials' | 'mfa';
 
@@ -54,6 +73,17 @@ function probeClient(baseUrl: string): HttpClient {
   });
 }
 
+/** Copy for a failed sign-in; a lockout names the wait when the server does. */
+function loginErrorMessage(error: unknown, strings: Dict): string {
+  if (!(error instanceof LoginFlowError)) {
+    return strings.login.errors.unknown;
+  }
+  if (error.code === 'locked' && error.minutes !== null) {
+    return strings.login.errors.lockedMinutes(error.minutes);
+  }
+  return strings.login.errors[error.code];
+}
+
 /**
  * Sign-in in two steps, matching how a self-hosted server is actually set up:
  *
@@ -70,6 +100,8 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
   const { t: strings } = useI18n();
   const { login, completeMfa, baseUrl, sessionExpired, clearSessionExpired } = useAuth();
   const reduceMotion = useReducedMotion();
+  const gutters = useReadableGutters({ margin: 24, maxWidth: FORM_MAX_WIDTH });
+  const usernameRef = useRef<ComponentRef<typeof TextInput>>(null);
   const passwordRef = useRef<ComponentRef<typeof TextInput>>(null);
   const captchaRef = useRef<LoginCaptchaHandle>(null);
 
@@ -170,6 +202,47 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
     };
   }, [storage]);
 
+  // The last account that signed in to this server is prefilled, and the
+  // password field takes focus; otherwise the username field does. Prefill
+  // runs once per server, so coming back from the second-factor step keeps
+  // the username the user typed.
+  const prefilledUrlRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (step !== 'credentials') {
+      return;
+    }
+    if (!storage || prefilledUrlRef.current === url) {
+      usernameRef.current?.focus();
+      return;
+    }
+    let cancelled = false;
+    void storage
+      .get(lastUsernameStorageKey(url))
+      .catch(() => null)
+      .then(stored => {
+        if (cancelled) {
+          return;
+        }
+        prefilledUrlRef.current = url;
+        if (stored) {
+          setUsername(stored);
+          passwordRef.current?.focus();
+        } else {
+          usernameRef.current?.focus();
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [step, url, storage]);
+
+  const rememberUsername = (name: string) => {
+    if (!storage || !name) {
+      return;
+    }
+    void storage.set(lastUsernameStorageKey(url), name).catch(() => undefined);
+  };
+
   const rememberServer = (base: string) => {
     if (!storage) {
       return;
@@ -200,22 +273,37 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
       .catch(() => undefined);
   };
 
-  /** Step 1: normalize, probe the server, then move on. */
-  const next = async () => {
+  /**
+   * Step 1: normalize, probe the server, then move on. Without a typed scheme
+   * https is tried first and plain http only when https cannot connect; an
+   * http result goes through the cleartext warning before credentials are sent.
+   */
+  const next = async (raw: string = url) => {
     if (checking) {
       return;
     }
     setError(null);
-    let base: string;
+    let candidates: string[];
     try {
-      base = normalizeBaseUrl(url.trim());
+      candidates = baseUrlCandidates(raw.trim());
     } catch {
       setError(strings.login.errors.invalid_url);
       return;
     }
     setChecking(true);
     try {
-      await new AuthApi(probeClient(base)).health();
+      let healthBody: unknown;
+      const base = await firstReachableBaseUrl(candidates, async candidate => {
+        healthBody = await new AuthApi(probeClient(candidate)).health();
+        return healthBody;
+      });
+      // Something answered, but not with Octop's JSON (a router page, a
+      // captive portal, another web app on that port).
+      if (!isHealthPayload(healthBody)) {
+        haptics.notify('error');
+        setError(strings.login.notOctop(serverHost(base)));
+        return;
+      }
       haptics.notify('success');
       setUrl(base);
       rememberServer(base);
@@ -225,13 +313,20 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
       setStep('credentials');
     } catch (e) {
       haptics.notify('error');
-      // A browser reports CORS and a dead host the same way; ask the platform
-      // which one it is so the copy can name the actual problem.
-      const failure =
-        e instanceof OctopApiError && e.code === 'NETWORK_ERROR'
-          ? await classifyFetchFailure(`${base}/api/health`)
-          : null;
-      setError(failure ? strings.login.errors[failure] : strings.login.errors.invalid_url);
+      const kind = classifyHealthFailure(e);
+      if (kind === 'network') {
+        // A browser reports CORS and a dead host the same way; ask the
+        // platform which one it is so the copy can name the actual problem.
+        const failure = await classifyFetchFailure(`${candidates[0]}/api/health`);
+        setError(strings.login.errors[failure]);
+      } else if (kind === 'not_octop') {
+        // The host answered, so the spelling is fine — the port or path is not.
+        setError(strings.login.notOctop(serverHost(candidates[0])));
+      } else if (kind === 'server_error' || (e instanceof OctopApiError && e.status >= 500)) {
+        setError(strings.login.errors.unavailable);
+      } else {
+        setError(strings.login.errors.invalid_url);
+      }
     } finally {
       setChecking(false);
     }
@@ -259,6 +354,7 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
             return;
           }
           await login(url, user, password, token);
+          rememberUsername(user);
           haptics.notify('success');
         } catch (e: unknown) {
           if (e instanceof MfaRequiredError) {
@@ -273,15 +369,11 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
           haptics.notify('error');
           if (
             e instanceof LoginFlowError &&
-            (e.code === 'captcha_failed' || e.code === 'bad_credentials')
+            (e.code === 'captcha_failed' || e.code === 'captcha' || e.code === 'bad_credentials')
           ) {
             setCaptchaReset(key => key + 1);
           }
-          setError(
-            e instanceof LoginFlowError
-              ? strings.login.errors[e.code]
-              : strings.login.errors.unknown,
-          );
+          setError(loginErrorMessage(e, strings));
         } finally {
           setBusy(false);
         }
@@ -357,7 +449,10 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
     setBusy(true);
     const method = mfaStep === 'recovery' ? 'recovery' : 'totp';
     void completeMfa(url, mfa.mfa_token, method, mfaCode.trim())
-      .then(() => haptics.notify('success'))
+      .then(() => {
+        rememberUsername(username.trim());
+        haptics.notify('success');
+      })
       .catch((e: unknown) => {
         haptics.notify('error');
         setError(
@@ -377,7 +472,7 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
     <SafeAreaView edges={['top']} style={{ flex: 1, backgroundColor: tokens.bg }}>
       <KeyboardAwareScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, gutters]}
         keyboardShouldPersistTaps="handled"
         bottomOffset={24}
         showsVerticalScrollIndicator={false}
@@ -587,6 +682,17 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
               ]}
             />
 
+            {/* Directly under the field so the keyboard never covers it. */}
+            {displayError ? (
+              <Text
+                accessibilityRole="alert"
+                accessibilityLiveRegion="polite"
+                style={[styles.error, { color: tokens.danger }]}
+              >
+                {displayError}
+              </Text>
+            ) : null}
+
             <PressableScale
               accessibilityRole="button"
               accessibilityLabel={checking ? strings.login.checking : strings.login.next}
@@ -615,16 +721,6 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
               </Text>
             </PressableScale>
 
-            {displayError ? (
-              <Text
-                accessibilityRole="alert"
-                accessibilityLiveRegion="polite"
-                style={[styles.error, { color: tokens.danger }]}
-              >
-                {displayError}
-              </Text>
-            ) : null}
-
             {history.length > 0 ? (
               <View style={styles.recent}>
                 <Text style={[styles.sectionLabel, { color: tokens.textTertiary }]}>
@@ -649,6 +745,7 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
                       onPress={() => {
                         setUrl(entry.url);
                         setError(null);
+                        void next(entry.url);
                       }}
                       onLongPress={() => {
                         haptics.impact('medium');
@@ -709,6 +806,7 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
             </Text>
             <TextInput
               {...INPUT_TEXT_METRICS}
+              ref={usernameRef}
               value={username}
               onChangeText={setUsername}
               testID="login-username"
@@ -720,7 +818,6 @@ export function LoginScreen({ storage }: { storage?: SecureStorage }) {
               returnKeyType="next"
               submitBehavior="submit"
               onSubmitEditing={() => passwordRef.current?.focus()}
-              autoFocus
               selectionColor={tokens.accent}
               style={[
                 styles.field,

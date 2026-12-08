@@ -21,10 +21,12 @@ import { AuthProvider, useAuth } from '@/features/auth';
 import { LoginScreen } from '@/features/LoginScreen';
 import { AppShellProvider, useAppShell } from '@/features/app-shell';
 import { CalendarSyncProvider } from '@/features/calendar-sync';
+import { ChatPreferencesProvider } from '@/features/chat-preferences';
 import { DeviceToolsProvider } from '@/features/device-tools';
 import { NotificationsProvider } from '@/features/notifications';
 import { SessionSocketProvider } from '@/features/session-socket';
 import { registerLastAgentStore } from '@/features/last-agent-store';
+import { registerDraftStorage } from '@/features/composer-drafts';
 import { I18nProvider, useI18n } from '@/i18n/I18nProvider';
 import { NATIVE_HEADERS } from '@/platform/screen-header';
 import { expoSecureStorage } from '@/platform/secure-store';
@@ -235,12 +237,19 @@ export default function RootLayout() {
     () => expoSecureStorage.get('chat.lastAgentId'),
     id => expoSecureStorage.set('chat.lastAgentId', id),
   );
+  // Unsent composer drafts outlive a restart; registration is idempotent.
+  registerDraftStorage(
+    key => expoSecureStorage.get(key),
+    (key, value) => expoSecureStorage.set(key, value),
+  );
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <KeyboardProvider>
         <ThemeProvider storage={expoSecureStorage}>
           <I18nProvider storage={expoSecureStorage}>
-            <RootWithBoundary />
+            <ChatPreferencesProvider storage={expoSecureStorage}>
+              <RootWithBoundary />
+            </ChatPreferencesProvider>
           </I18nProvider>
         </ThemeProvider>
       </KeyboardProvider>
