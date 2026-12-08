@@ -304,26 +304,18 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
     [httpClient, requests, isCurrentThreadsReply],
   );
 
-  const openThread = useCallback(
-    (group: DrawerTaskGroup, thread: { threadId: string; title: string }) => {
+  const openConversation = useCallback(
+    (agentId: string, threadId: string, title?: string) => {
       setDrawerOpen(false);
       const open = openChatRef.current;
       const stack = readChatStack(navigationRef.getRootState());
-      const plan = planThreadOpen(
-        stack,
-        open?.agentId === group.agentId && open.threadId === thread.threadId,
-      );
+      const plan = planThreadOpen(stack, open?.agentId === agentId && open.threadId === threadId);
       if (plan === 'close') {
         return;
       }
       const href = {
         pathname: '/chat/[threadId]',
-        params: {
-          threadId: 'open',
-          agent: group.agentId,
-          thread: thread.threadId,
-          title: thread.title,
-        },
+        params: { threadId: 'open', agent: agentId, thread: threadId, ...(title ? { title } : {}) },
       } as const;
       // One conversation screen at a time: switching threads swaps the one
       // on top instead of stacking another (each kept its socket open, and
@@ -342,6 +334,12 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
       router.push(href);
     },
     [router, navigationRef],
+  );
+
+  const openThread = useCallback(
+    (group: DrawerTaskGroup, thread: { threadId: string; title: string }) =>
+      openConversation(group.agentId, thread.threadId, thread.title),
+    [openConversation],
   );
 
   const setActiveChat = useCallback(
@@ -601,6 +599,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
       },
       loadGroupThreads,
       openThread,
+      openConversation,
       setActiveChat,
       clearActiveChatIf,
       pinThread,
@@ -623,6 +622,7 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
       reportThreadActivity,
       loadGroupThreads,
       openThread,
+      openConversation,
       setActiveChat,
       clearActiveChatIf,
       pinThread,

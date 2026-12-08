@@ -35,6 +35,11 @@ export interface AppShellValue {
   loadGroupThreads: (group: DrawerTaskGroup) => void;
   /** Opens an existing conversation thread. */
   openThread: (group: DrawerTaskGroup, thread: { threadId: string; title: string }) => void;
+  /**
+   * Opens a conversation from anywhere (drawer, notification tap) without
+   * stacking a second conversation screen.
+   */
+  openConversation: (agentId: string, threadId: string, title?: string) => void;
   /** Chat screens register the conversation currently on screen. */
   setActiveChat: (chat: ActiveChat | null) => void;
   /** Clear only if `chat` is still the registered active conversation. */
