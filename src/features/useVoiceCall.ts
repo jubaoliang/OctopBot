@@ -283,25 +283,33 @@ export function useVoiceCall({
           setConnectedCount(count => count + 1);
           callAudio.stopDialing();
           const engine = engineRef.current;
-          void startCallAudio(settingsRef.current.prefs.speaker, {
-            onFrame: (pcm, level) => {
-              engineRef.current?.audio(pcm);
-              setMicLevel(levelStep(level));
+          void startCallAudio(
+            settingsRef.current.prefs.speaker,
+            {
+              onFrame: (pcm, level) => {
+                engineRef.current?.audio(pcm);
+                setMicLevel(levelStep(level));
+              },
+              onBotLevel: level => setBotLevel(level),
+              onInterrupted: (on, micFailed) => {
+                if (micFailed) {
+                  engineRef.current?.abort('MIC_UNAVAILABLE');
+                  return;
+                }
+                setAudioInterrupted(on);
+                if (on) {
+                  setMicLevel(0);
+                  setBotLevel(0);
+                }
+              },
+              onRoute: next => setRoute(next),
             },
-            onBotLevel: level => setBotLevel(level),
-            onInterrupted: (on, micFailed) => {
-              if (micFailed) {
-                engineRef.current?.abort('MIC_UNAVAILABLE');
-                return;
-              }
-              setAudioInterrupted(on);
-              if (on) {
-                setMicLevel(0);
-                setBotLevel(0);
-              }
+            {
+              title: stringsRef.current.call.ongoingTitle,
+              text: stringsRef.current.call.ongoingText,
+              channel: stringsRef.current.call.start,
             },
-            onRoute: next => setRoute(next),
-          }).then(
+          ).then(
             release => {
               if (engineRef.current !== engine || engine?.isEnded) {
                 release();

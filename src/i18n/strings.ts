@@ -536,6 +536,8 @@ const zh = {
     endedAfter: (clock: string) => `通话结束 · ${clock}`,
     failed: '通话失败',
     connected: '已接通',
+    ongoingTitle: '语音通话中',
+    ongoingText: '轻点回到通话',
     state: {
       listening: '在听',
       thinking: '正在想…',
@@ -1624,6 +1626,8 @@ const en: Dict = {
     endedAfter: (clock: string) => `Call ended · ${clock}`,
     failed: 'Call failed',
     connected: 'Connected',
+    ongoingTitle: 'On a voice call',
+    ongoingText: 'Tap to return to the call',
     state: {
       listening: 'Listening',
       thinking: 'Thinking…',
