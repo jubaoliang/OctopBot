@@ -46,6 +46,9 @@ export interface ScreenHeaderProps {
   composeSymbol?: ComposeSymbol | string;
   /** "More" button beside the trailing action; the screen presents the choices. */
   onMore?: () => void;
+  /** Phone button, first in the trailing group: a voice call with this expert. */
+  onCall?: () => void;
+  callLabel?: string;
 }
 
 /**
@@ -65,6 +68,8 @@ export function ScreenHeader({
   composeSymbol = 'newChat',
   composeIcon,
   onMore,
+  onCall,
+  callLabel,
 }: ScreenHeaderProps) {
   const t = useTokens();
   const ComposeIcon =
@@ -82,6 +87,8 @@ export function ScreenHeader({
         composeLabel={composeLabel}
         composeIcon={composeIcon ?? <ComposeIcon size={21} color={t.textBody} />}
         onMore={onMore}
+        onCall={onCall}
+        callLabel={callLabel}
       />
       {largeTitle ? <LargeTitle title={largeTitle} subtitle={largeSubtitle} /> : null}
     </>

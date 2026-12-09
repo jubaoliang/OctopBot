@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { ChevronLeft, MessageSquarePlus } from 'lucide-react-native';
+import { ChevronLeft, MessageSquarePlus, Phone } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { ReactNode } from 'react';
 
@@ -32,6 +32,9 @@ interface AppHeaderProps {
   composeLabel?: string;
   /** Glyph for the trailing action; keep it consistent with composeLabel. */
   composeIcon?: ReactNode;
+  /** Phone button ahead of the other trailing actions (a voice call). */
+  onCall?: () => void;
+  callLabel?: string;
 }
 
 /**
@@ -51,6 +54,8 @@ export function AppHeader({
   onCompose,
   composeLabel,
   composeIcon,
+  onCall,
+  callLabel,
 }: AppHeaderProps) {
   const t = useTokens();
   const { t: strings } = useI18n();
@@ -59,8 +64,10 @@ export function AppHeader({
 
   const items = moreItems ?? [];
   const showMore = Boolean(onMore) || items.length > 0;
-  // Two trailing buttons: a spacer beside the leading one keeps the title centered.
-  const pairTrailing = Boolean(onCompose) && showMore;
+  // Every trailing button past the first gets a spacer beside the leading
+  // one, so the title stays centered.
+  const trailingCount = [onCall, showMore || undefined, onCompose].filter(Boolean).length;
+  const spacers = Math.max(0, trailingCount - 1);
 
   const openMore = () => {
     if (onMore) {
@@ -90,7 +97,9 @@ export function AppHeader({
             <IconHamburger width={20} height={20} color={t.textBody} />
           </IconButton>
         )}
-        {pairTrailing ? <View style={styles.trailingSpacer} /> : null}
+        {Array.from({ length: spacers }, (_, index) => (
+          <View key={index} style={styles.trailingSpacer} />
+        ))}
       </View>
 
       {title ? (
@@ -119,8 +128,17 @@ export function AppHeader({
         </View>
       )}
 
-      {onCompose || showMore ? (
+      {trailingCount > 0 ? (
         <View style={styles.side}>
+          {onCall ? (
+            <IconButton
+              label={callLabel ?? strings.call.start}
+              testID="header-call"
+              onPress={onCall}
+            >
+              <Phone size={20} color={t.textBody} />
+            </IconButton>
+          ) : null}
           {showMore ? (
             <IconButton label={strings.a11y.more} testID="header-more" onPress={openMore}>
               <IconKebab width={20} height={20} color={t.textBody} />

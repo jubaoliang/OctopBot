@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { Cpu, Sparkles } from 'lucide-react-native';
 
 import { BottomSheet } from '@/components/BottomSheet';
 import { ListGroup, ListRow } from '@/components/List';
@@ -18,7 +19,7 @@ import {
 import type { ModelChoiceState } from '@/features/useModelChoice';
 import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
-import { layout, typeScale, useTokens } from '@/theme';
+import { continuousCorners, layout, radius, typeScale, useTokens } from '@/theme';
 
 /** Catalogs longer than this get a search field. */
 const SEARCH_THRESHOLD = 8;
@@ -56,6 +57,8 @@ export function ModelPickerSheet({
         ? strings.composer.reasoningOn
         : strings.composer.reasoningOff;
 
+  const effortOff = choice?.reasoningMode === 'disabled';
+
   const pick = (ref: string | null) => {
     haptics.selection();
     if (ref !== selected) {
@@ -88,39 +91,64 @@ export function ModelPickerSheet({
     >
       <View style={styles.body}>
         {isAlwaysReasoning(capability) ? (
-          <ListGroup header={strings.composer.reasoningMode}>
+          <ListGroup header={strings.composer.thinkingTitle}>
             <ListRow title={strings.composer.reasoningAlways} selected last />
           </ListGroup>
         ) : null}
-        {modes.length > 0 && choice ? (
+        {(modes.length > 0 || efforts.length > 0) && choice ? (
           <View style={styles.section}>
             <Text accessibilityRole="header" style={[styles.header, { color: t.textTertiary }]}>
-              {strings.composer.reasoningMode}
+              {strings.composer.thinkingTitle}
             </Text>
-            <SegmentedControl
-              options={modes.map(mode => ({ id: mode, label: modeLabel(mode) }))}
-              value={choice.reasoningMode}
-              onChange={state.selectMode}
-              accessibilityLabel={strings.composer.reasoningMode}
-            />
+            <View
+              style={[
+                styles.card,
+                continuousCorners,
+                { backgroundColor: t.surface, borderColor: t.borderSubtle },
+              ]}
+            >
+              {modes.length > 0 ? (
+                <View style={styles.control}>
+                  <Text style={[styles.controlLabel, { color: t.textSecondary }]}>
+                    {strings.composer.reasoningMode}
+                  </Text>
+                  <SegmentedControl
+                    options={modes.map(mode => ({ id: mode, label: modeLabel(mode) }))}
+                    value={choice.reasoningMode}
+                    onChange={state.selectMode}
+                    accessibilityLabel={strings.composer.reasoningMode}
+                  />
+                </View>
+              ) : null}
+              {modes.length > 0 && efforts.length > 0 ? (
+                <View style={[styles.cardSeparator, { backgroundColor: t.separator }]} />
+              ) : null}
+              {efforts.length > 0 ? (
+                // Effort means nothing while thinking is off: it stays visible
+                // (the choice is kept) but recedes and stops taking taps.
+                <View
+                  style={[styles.control, effortOff ? styles.controlOff : null]}
+                  pointerEvents={effortOff ? 'none' : 'auto'}
+                  accessibilityElementsHidden={effortOff}
+                  importantForAccessibility={effortOff ? 'no-hide-descendants' : 'auto'}
+                  testID="reasoning-effort"
+                >
+                  <Text style={[styles.controlLabel, { color: t.textSecondary }]}>
+                    {strings.composer.reasoningEffort}
+                  </Text>
+                  <SegmentedControl
+                    options={efforts.map(effort => ({ id: effort, label: effortLabel(effort) }))}
+                    value={choice.reasoningEffort ?? efforts[0]}
+                    onChange={effort => {
+                      haptics.selection();
+                      state.selectEffort(effort);
+                    }}
+                    accessibilityLabel={strings.composer.reasoningEffort}
+                  />
+                </View>
+              ) : null}
+            </View>
           </View>
-        ) : null}
-        {efforts.length > 0 && choice ? (
-          <ListGroup header={strings.composer.reasoningEffort}>
-            {efforts.map((effort, index) => (
-              <ListRow
-                key={effort}
-                title={effort}
-                selected={choice.reasoningMode !== 'disabled' && choice.reasoningEffort === effort}
-                last={index === efforts.length - 1}
-                testID={`reasoning-effort-${effort}`}
-                onPress={() => {
-                  haptics.selection();
-                  state.selectEffort(effort);
-                }}
-              />
-            ))}
-          </ListGroup>
         ) : null}
         {catalog.length > SEARCH_THRESHOLD ? (
           <SearchField
@@ -137,6 +165,11 @@ export function ModelPickerSheet({
               <ListRow
                 title={strings.composer.modelAuto}
                 subtitle={strings.composer.modelAutoHint}
+                leading={
+                  <ModelTile selected={selected === null}>
+                    {color => <Sparkles size={18} color={color} />}
+                  </ModelTile>
+                }
                 selected={selected === null}
                 last={models.length === 0}
                 testID="model-option-auto"
@@ -150,6 +183,11 @@ export function ModelPickerSheet({
                   key={ref}
                   title={model.name || model.model}
                   subtitle={model.provider_name}
+                  leading={
+                    <ModelTile selected={selected === ref}>
+                      {color => <Cpu size={18} color={color} />}
+                    </ModelTile>
+                  }
                   selected={selected === ref}
                   last={index === models.length - 1}
                   testID={`model-option-${ref}`}
@@ -168,6 +206,33 @@ export function ModelPickerSheet({
   );
 }
 
+/** `high` → `High`: efforts come from the catalog as lowercase ids. */
+export function effortLabel(effort: string): string {
+  return effort.charAt(0).toUpperCase() + effort.slice(1);
+}
+
+/** Rounded glyph tile in the leading column; the picked row's tile is tinted. */
+function ModelTile({
+  selected,
+  children,
+}: {
+  selected: boolean;
+  children: (color: string) => ReactNode;
+}) {
+  const t = useTokens();
+  return (
+    <View
+      style={[
+        styles.tile,
+        continuousCorners,
+        { backgroundColor: selected ? t.accentSoft : t.fill },
+      ]}
+    >
+      {children(selected ? t.accent : t.textSecondary)}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   body: {
     gap: 16,
@@ -177,6 +242,36 @@ const styles = StyleSheet.create({
   },
   section: {
     gap: 6,
+  },
+  card: {
+    borderRadius: radius.card,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+  },
+  control: {
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingTop: 10,
+    paddingBottom: 12,
+  },
+  controlOff: {
+    opacity: 0.4,
+  },
+  controlLabel: {
+    ...typeScale.footnote,
+    fontWeight: '600',
+    paddingHorizontal: 4,
+  },
+  cardSeparator: {
+    height: StyleSheet.hairlineWidth,
+    marginLeft: 16,
+  },
+  tile: {
+    width: 36,
+    height: 36,
+    borderRadius: radius.field,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   header: {
     ...typeScale.footnote,

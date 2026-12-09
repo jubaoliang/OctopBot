@@ -130,8 +130,19 @@ import { useThreadShare } from '@/features/useThreadShare';
 import { useToolLabel } from '@/features/tool-labels';
 import { stopReadAloud, useReadAloud, type ReadAloudPhase } from '@/features/read-aloud';
 import { VoiceModeScreen } from '@/features/VoiceModeScreen';
+import { VoiceCallScreen } from '@/features/VoiceCallScreen';
+import { VoiceCallSheet, type VoiceCallSheetKind } from '@/features/VoiceCallSheets';
+import { CALL_ON_OPEN_PARAM, type VoiceCallThread } from '@/features/useVoiceCall';
+import { useVoiceCallSettings } from '@/features/voice-call-settings-context';
+import { callPreflight } from '@/core/voice-call/policy';
+import {
+  callAudio,
+  getMicPermission,
+  requestMicPermission,
+  voiceCallAudioSupported,
+} from '@/platform/voice-call-audio';
 import { useTransitionGate, type TransitionAwareNavigation } from '@/features/use-transition-gate';
-import { ComposerOptionsBar } from '@/features/ComposerOptionsBar';
+import { useComposerOptions } from '@/features/useComposerOptions';
 import { useComposerContext } from '@/features/useComposerContext';
 import { useConversationMode } from '@/features/useConversationMode';
 import { useKnowledgeChoice } from '@/features/useKnowledgeChoice';
@@ -249,6 +260,9 @@ export default function ThreadScreen() {
   const deviceTools = useDeviceTools();
   const readAloud = useReadAloud();
   const [voiceMode, setVoiceMode] = useState(false);
+  const callSettings = useVoiceCallSettings();
+  const [calling, setCalling] = useState(false);
+  const [callSheet, setCallSheet] = useState<VoiceCallSheetKind | null>(null);
   const router = useRouter();
   const { baseUrl, token, httpClient, user, dropSession, sessionGeneration } = useAuth();
   // Route params: `threadId` is a path segment (`new` / `open` / forged deep
@@ -261,6 +275,7 @@ export default function ThreadScreen() {
     title?: string;
     prompt?: string;
     handoff?: string;
+    call?: string;
   }>();
   const internalPrompt =
     typeof params.prompt === 'string' && params.prompt.trim().length > 0 ? params.prompt : null;
@@ -441,6 +456,11 @@ export default function ThreadScreen() {
   const knowledgeChoice = useKnowledgeChoice(composerContext, {
     seed: handoff?.composer?.knowledgeBaseIds ?? null,
     existing: existingThreadId !== null,
+  });
+  const composerOptions = useComposerOptions({
+    model: modelChoice,
+    mode: conversationMode,
+    knowledge: knowledgeChoice,
   });
   // Read at send time by the socket effect's closures, which outlive renders.
   const turnOptionsRef = useRef({
@@ -2122,6 +2142,78 @@ export default function ThreadScreen() {
   const speakerName =
     drawerGroups.find(group => group.agentId === agentId)?.name ?? strings.chat.speakerAssistant;
 
+  // Voice call: the expert on the line, and the thread its tasks run in.
+  const callGroup = drawerGroups.find(group => group.agentId === agentId);
+  const callExpert = {
+    agentId,
+    name: callGroup?.name ?? params.title ?? strings.chat.agentName,
+    iconName: callGroup?.iconName,
+    iconUrl: callGroup?.iconUrl,
+    color: callGroup?.color,
+  };
+  const callView = useMemo(
+    () => ({
+      turns: chat.turns,
+      busy: chat.busy,
+      hitl: chat.hitl ? { summary: chat.hitl.summary } : null,
+      trace: chat.trace,
+    }),
+    [chat.turns, chat.busy, chat.hitl, chat.trace],
+  );
+  const callThread: VoiceCallThread = {
+    view: callView,
+    send: sendable && !runtime.blocked ? text => send(text) : null,
+    stop,
+    decide: approve => {
+      const pending = chatRef.current.hitl;
+      // A question needs words, not a yes or no: it waits for the chat.
+      if (!pending || pending.actionType === 'question') {
+        return false;
+      }
+      const choice = approve ? 'approve' : 'reject';
+      const actions = pending.actions ?? [];
+      decideHitl({
+        choices:
+          actions.length > 0
+            ? Object.fromEntries(actions.map((_, index) => [String(index), choice]))
+            : { [HITL_PLAIN_CHOICE_KEY]: choice },
+      });
+      return true;
+    },
+  };
+
+  const dial = async () => {
+    const microphone = await getMicPermission();
+    const step = callPreflight({
+      hasKey: callSettings.keyHint !== null,
+      microphone,
+      injectedMicrophone: callAudio.usesInjectedMicrophone(),
+    });
+    if (step === 'dial') {
+      setCalling(true);
+    } else {
+      setCallSheet(step);
+    }
+  };
+
+  // Opened from the chat home's phone: dial once the call settings are read.
+  const callOnOpen = useRef(params[CALL_ON_OPEN_PARAM] === '1');
+  useEffect(() => {
+    if (callOnOpen.current && callSettings.ready && voiceCallAudioSupported) {
+      callOnOpen.current = false;
+      void dial();
+    }
+  });
+
+  const continueAfterExplainer = async () => {
+    const microphone = await requestMicPermission();
+    if (microphone === 'granted') {
+      setCalling(true);
+    } else if (microphone === 'denied') {
+      setCallSheet('microphoneDenied');
+    }
+  };
+
   const historyBanner =
     historyStatus === 'failed' ? (
       <EmptyState
@@ -2149,6 +2241,15 @@ export default function ThreadScreen() {
             title={params.title ?? internalPrompt ?? strings.chat.agentName}
             subtitle={headerSubtitle ?? notice ?? undefined}
             onMenu={openDrawer}
+            onCall={
+              voiceCallAudioSupported && callSettings.ready
+                ? () => {
+                    haptics.impact('light');
+                    void dial();
+                  }
+                : undefined
+            }
+            callLabel={strings.call.start}
             onMore={
               shareAvailable
                 ? () => {
@@ -2246,6 +2347,21 @@ export default function ThreadScreen() {
               </Animated.View>
             ) : null}
           </View>
+          {calling ? (
+            <VoiceCallScreen
+              expert={callExpert}
+              thread={callThread}
+              onClose={() => setCalling(false)}
+              onOpenSettings={() => router.push('/voice-call')}
+            />
+          ) : null}
+          <VoiceCallSheet
+            kind={callSheet}
+            expertName={callExpert.name}
+            onClose={() => setCallSheet(null)}
+            onContinue={() => void continueAfterExplainer()}
+            onOpenCallSettings={() => router.push('/voice-call')}
+          />
           {voiceMode ? (
             <VoiceModeScreen
               title={params.title ?? internalPrompt ?? strings.chat.agentName}
@@ -2310,13 +2426,8 @@ export default function ThreadScreen() {
               }
               // Voice conversation needs the server to speak the replies too.
               onVoiceMode={readAloud.available ? () => setVoiceMode(true) : undefined}
-              options={
-                <ComposerOptionsBar
-                  model={modelChoice}
-                  mode={conversationMode}
-                  knowledge={knowledgeChoice}
-                />
-              }
+              menuItems={composerOptions.items}
+              options={composerOptions.sheets}
             />
           </View>
         </KeyboardInsetView>
@@ -3121,7 +3232,7 @@ const styles = StyleSheet.create({
   },
   olderLabel: { ...typeScale.footnote, fontWeight: '600' },
   footer: { gap: 20, marginTop: 20 },
-  aiCaption: { ...typeScale.caption1, textAlign: 'center', paddingTop: 4 },
+  aiCaption: { ...typeScale.caption2, textAlign: 'center', paddingTop: 2 },
   assistantBlock: {
     alignSelf: 'stretch',
   },

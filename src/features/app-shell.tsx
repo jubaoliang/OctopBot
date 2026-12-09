@@ -226,8 +226,8 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
               iconName: agent.icon_name,
               iconUrl: agent.icon_url,
               color: agent.color,
-                bridge: agent.bridge,
-                bridgeConnectionName: agent.bridge_connection_name ?? undefined,
+              bridge: agent.bridge,
+              bridgeConnectionName: agent.bridge_connection_name ?? undefined,
             };
           }
           if (activeUserIdRef.current !== forUserId || !isCurrentThreadsReply(ticket)) {
@@ -583,6 +583,11 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
       reportThreadActivity,
       navigate: route => {
         setDrawerOpen(false);
+        if (route === 'chat' || route === 'experts' || route === 'automation' || route === 'me') {
+          // A section keeps its own stack, as a tab would.
+          router.navigate(`/${route}`);
+          return;
+        }
         if (route === 'knowledge') {
           router.push('/knowledge');
           return;

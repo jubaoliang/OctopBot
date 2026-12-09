@@ -32,6 +32,11 @@ export class AgentsApi {
     return this.http.post(`${agentPath(agentId)}/read`);
   }
 
+  /** A UTF-8 text file of the expert's workspace (`SOUL.md`, …); rejects when it is missing. */
+  workspaceFile(agentId: string, path: string): Promise<{ path: string; content: string }> {
+    return this.http.get(`${agentPath(agentId)}/workspace/file?path=${encodeURIComponent(path)}`);
+  }
+
   /** Per-expert welcome payload: greeting, quick prompts, routine examples. */
   welcome(agentId: string): Promise<AgentWelcome> {
     return this.http.get(`${agentPath(agentId)}/chat/welcome`);

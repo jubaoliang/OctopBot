@@ -25,6 +25,7 @@ import { IconButton } from '@/components/IconButton';
 import { IconMic } from '@/components/icons';
 import { PressableScale } from '@/components/PressableScale';
 import { AttachButton } from '@/platform/attach-button';
+import type { ComposerMenuItem } from '@/platform/attach-button.types';
 import type { AttachSource, PendingAttachment } from '@/core/api/attachments';
 import type { TurnAttachment } from '@/core/api/types';
 import { useVoiceInput } from '@/features/useVoiceInput';
@@ -81,7 +82,9 @@ interface ChatInputProps {
   ref?: Ref<ChatInputHandle>;
   /** Opens hands-free voice conversation over the current thread. */
   onVoiceMode?: () => void;
-  /** Per-conversation settings strip (model, …) drawn above the field. */
+  /** Conversation settings listed in the "+" menu under the attach sources. */
+  menuItems?: readonly ComposerMenuItem[];
+  /** The settings' sheets (modals; nothing is drawn inline). */
   options?: ReactNode;
   /** Lets the screen focus the field (e.g. to keep refining a plan). */
   inputRef?: RefObject<ComponentRef<typeof TextInput> | null>;
@@ -124,6 +127,7 @@ export function ChatInput({
   restoreText = '',
   ref,
   onVoiceMode,
+  menuItems,
   options,
   inputRef,
 }: ChatInputProps) {
@@ -347,6 +351,15 @@ export function ChatInput({
     }
     return (
       <Animated.View key="mic" entering={swapEntering} style={styles.trailingPair}>
+        <IconButton
+          label={strings.a11y.voice}
+          testID="composer-voice"
+          size={GLYPH_FRAME}
+          onPress={onMic}
+        >
+          <IconMic width={22} height={22} color={t.textSecondary} />
+        </IconButton>
+        {/* Voice mode is the one filled disc, after the mic. */}
         {onVoiceMode ? (
           <IconButton
             label={strings.voiceMode.open}
@@ -357,17 +370,11 @@ export function ChatInput({
               onVoiceMode();
             }}
           >
-            <AudioLines size={21} color={t.textSecondary} />
+            <View style={[styles.sendDisc, { backgroundColor: t.textPrimary }]}>
+              <AudioLines size={16} strokeWidth={2.5} color={t.textInverse} />
+            </View>
           </IconButton>
         ) : null}
-        <IconButton
-          label={strings.a11y.voice}
-          testID="composer-voice"
-          size={GLYPH_FRAME}
-          onPress={onMic}
-        >
-          <IconMic width={22} height={22} color={t.textSecondary} />
-        </IconButton>
       </Animated.View>
     );
   })();
@@ -377,7 +384,11 @@ export function ChatInput({
       style={[
         styles.card,
         SYSTEM_CHROME
-          ? null
+          ? {
+              backgroundColor: t.surface,
+              borderColor: t.borderSubtle,
+              shadowColor: t.shadowSoft,
+            }
           : { backgroundColor: t.surface, shadowColor: t.shadow, shadowOpacity: 1 },
         SYSTEM_CHROME ? styles.cardSystem : null,
       ]}
@@ -422,16 +433,14 @@ export function ChatInput({
         </Text>
       ) : null}
       <View style={styles.bar}>
-        {onPickImages ? (
-          <AttachButton onPick={onPickImages} disabled={streaming || voice.busy} />
+        {onPickImages || (menuItems && menuItems.length > 0) ? (
+          <AttachButton
+            onPick={onPickImages}
+            settings={menuItems}
+            disabled={streaming || voice.busy}
+          />
         ) : null}
-        <View
-          style={[
-            styles.inputWrap,
-            SYSTEM_CHROME ? styles.inputWrapSystem : null,
-            SYSTEM_CHROME ? { backgroundColor: t.fill } : null,
-          ]}
-        >
+        <View style={[styles.inputWrap, SYSTEM_CHROME ? styles.inputWrapSystem : null]}>
           <TextInput
             ref={fieldRef}
             style={[styles.input, { color: t.textBody, maxHeight: inputMaxHeight }]}
@@ -585,11 +594,13 @@ const styles = StyleSheet.create({
     elevation: 2,
   },
   cardSystem: {
-    // No card: the composer is a strip on the system background, and the
-    // field itself carries the fill, the way a native message composer does.
-    backgroundColor: 'transparent',
-    shadowOpacity: 0,
-    shadowRadius: 0,
+    // One capsule holds "+", the field and the voice controls, the way the
+    // system's own message composers read: no field-in-a-strip.
+    borderRadius: 26,
+    borderWidth: StyleSheet.hairlineWidth,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 1,
+    shadowRadius: 16,
     elevation: 0,
   },
   inputWrap: {
@@ -597,7 +608,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: 18,
     ...continuousCorners,
-    paddingHorizontal: SYSTEM_CHROME ? 12 : 0,
+    paddingHorizontal: SYSTEM_CHROME ? 2 : 0,
   },
   inputWrapSystem: {
     // The pill keeps its 44pt frame whatever the field's line count; the text
@@ -609,10 +620,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     // Buttons stay on the last line while the field grows upward.
     alignItems: 'flex-end',
-    gap: 8,
+    gap: SYSTEM_CHROME ? 4 : 8,
     minHeight: 48,
-    paddingHorizontal: 10,
-    paddingVertical: 10,
+    paddingHorizontal: SYSTEM_CHROME ? 6 : 10,
+    paddingVertical: SYSTEM_CHROME ? 4 : 10,
   },
   trailingSlot: {
     // On the system composer the field is a filled 44pt pill with a 28pt glyph
@@ -622,6 +633,7 @@ const styles = StyleSheet.create({
     alignSelf: 'stretch',
     justifyContent: 'flex-end',
     paddingBottom: SYSTEM_CHROME ? 8 : 0,
+    paddingRight: SYSTEM_CHROME ? 6 : 0,
   },
   trailingPair: {
     flexDirection: 'row',

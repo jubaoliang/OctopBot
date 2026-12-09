@@ -13,6 +13,7 @@ import { CHAT_TEXT_SIZES, type ChatTextSize } from '@/core/chat-preferences';
 import type { ActiveVoice, VoiceProvider } from '@/core/api/types';
 import { useAuth } from '@/features/auth';
 import { useChatPreferences } from '@/features/chat-preferences-context';
+import { useVoiceCallSettings } from '@/features/voice-call-settings-context';
 import { useNotifications } from '@/features/notifications-context';
 import {
   useGatedLoad,
@@ -24,6 +25,7 @@ import { formatAppVersion } from '@/platform/app-version';
 import { haptics } from '@/platform/haptics';
 import { openAppSettings } from '@/platform/linking';
 import { needsBackgroundExemption } from '@/platform/notifications';
+import { voiceCallAudioSupported } from '@/platform/voice-call-audio';
 import { layout, palettes, useTheme, useTokens, useReadableGutters } from '@/theme';
 import { isLightColor } from '@/utils/color';
 import type { UserThemeMode } from '@/theme/ThemeProvider';
@@ -47,6 +49,7 @@ export function SettingsScreen() {
   const { locale, localeMode, setLocaleMode, t: strings } = useI18n();
   const { user, httpClient } = useAuth();
   const chatPreferences = useChatPreferences();
+  const callSettings = useVoiceCallSettings();
   const {
     enabled: notificationsEnabled,
     setEnabled: setNotificationsEnabled,
@@ -371,6 +374,19 @@ export function SettingsScreen() {
                   onPress={canEditVoice ? () => void setActiveStt(provider.name) : undefined}
                 />
               ))}
+            </SettingsSection>
+          ) : null}
+
+          {voiceCallAudioSupported ? (
+            <SettingsSection title={strings.call.settingsTitle}>
+              <SettingsRow
+                title={strings.call.settingsTitle}
+                value={callSettings.keyHint ? strings.call.modeOwnKey : strings.call.modeNone}
+                disclosure
+                last
+                testID="settings-voice-call"
+                onPress={() => router.push('/voice-call')}
+              />
             </SettingsSection>
           ) : null}
 

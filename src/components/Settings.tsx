@@ -181,12 +181,15 @@ export function SettingsRow({
  */
 export function SettingsSwitchRow({
   title,
+  subtitle,
   value,
   onValueChange,
   last = false,
   testID,
 }: {
   title: string;
+  /** A short line under the title saying what the switch does. */
+  subtitle?: string;
   value: boolean;
   onValueChange: (next: boolean) => void;
   /** The last row of a group draws no separator (mirrors `SettingsRow`). */
@@ -203,10 +206,18 @@ export function SettingsSwitchRow({
           last ? styles.rowBodyLast : null,
         ]}
       >
-        <Text style={[styles.rowTitle, { color: t.textBody }]}>{title}</Text>
+        {subtitle ? (
+          <View style={styles.switchText}>
+            <Text style={[styles.rowTitle, { color: t.textBody }]}>{title}</Text>
+            <Text style={[styles.rowSubtitle, { color: t.textSecondary }]}>{subtitle}</Text>
+          </View>
+        ) : (
+          <Text style={[styles.rowTitle, { color: t.textBody }]}>{title}</Text>
+        )}
         <Switch
           accessibilityRole="switch"
           accessibilityLabel={title}
+          accessibilityHint={subtitle}
           value={value}
           onValueChange={onValueChange}
           trackColor={{ true: t.accent, false: t.overlayPressed }}
@@ -355,6 +366,13 @@ const styles = StyleSheet.create({
     ...typeScale.body,
     flexShrink: 1,
     flexGrow: 1,
+  },
+  rowSubtitle: {
+    ...typeScale.footnote,
+  },
+  switchText: {
+    flex: 1,
+    gap: 2,
   },
   rowTitleCentered: {
     textAlign: 'center',

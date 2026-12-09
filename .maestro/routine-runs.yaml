@@ -16,7 +16,9 @@ onFlowError:
 - runFlow:
     file: subflows/home-resume.yaml
 - tapOn:
-    id: 'tab-automation'
+    id: 'header-menu'
+- tapOn:
+    id: 'drawer-automation'
 - extendedWaitUntil:
     visible:
       id: 'header-compose'
@@ -90,7 +92,9 @@ onFlowError:
 # The conversation opens in the chat tab; the automation stack still holds
 # the detail screen.
 - tapOn:
-    id: 'tab-automation'
+    id: 'header-menu'
+- tapOn:
+    id: 'drawer-automation'
 - extendedWaitUntil:
     visible:
       id: 'cron-detail-run-now'
