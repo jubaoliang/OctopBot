@@ -10,6 +10,10 @@
  * (Expo Go, web, an old dev client) reports `supported: false` and the call
  * button stays hidden.
  *
+ * The call goes on with the app in the background or the screen locked: iOS
+ * through the `audio` background mode, Android through a microphone foreground
+ * service whose ongoing notification shows `notice`.
+ *
  * HarmonyOS shim: an ohos audio capturer/renderer pair with the same events.
  */
 import { requireOptionalNativeModule } from 'expo-modules-core';
@@ -33,9 +37,19 @@ interface Subscription {
   remove: () => void;
 }
 
+/** The ongoing-call notification Android shows while the call runs in the background. */
+export interface CallNotice {
+  title: string;
+  text: string;
+  /** The notification channel's name in system settings. */
+  channel: string;
+}
+
 interface NativeModule {
   start: (speaker: boolean) => Promise<void>;
   stop: () => void;
+  /** Android only: the background call keeps a foreground service with this notification. */
+  setNotice?: (title: string, text: string, channel: string) => void;
   play: (base64: string) => void;
   flush: () => void;
   setMuted: (muted: boolean) => void;
@@ -80,8 +94,10 @@ function toRoute(payload: Record<string, unknown>): CallRoute | null {
 export async function startCallAudio(
   speaker: boolean,
   events: VoiceCallAudioEvents,
+  notice: CallNotice,
 ): Promise<() => void> {
   const module = requireNative();
+  module.setNotice?.(notice.title, notice.text, notice.channel);
   const subscriptions = [
     module.addListener('onFrame', payload => {
       events.onFrame(String(payload.pcm ?? ''), Number(payload.level ?? 0));

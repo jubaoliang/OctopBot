@@ -1,6 +1,7 @@
 package expo.modules.octopvoicecall
 
 import android.content.Context
+import android.media.AudioManager
 import android.util.Base64
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
@@ -13,6 +14,7 @@ import expo.modules.kotlin.modules.ModuleDefinition
 class OctopVoiceCallModule : Module() {
   private var audio: CallAudio? = null
   private var cues: CallCues? = null
+  private var notice = CallService.Notice("", "", "")
 
   @Volatile private var lastBotLevel = -1f
 
@@ -30,6 +32,11 @@ class OctopVoiceCallModule : Module() {
 
     Function("stop") {
       stopAudio()
+    }
+
+    /** The ongoing-call notification's text, in the app's language. Android only. */
+    Function("setNotice") { title: String, text: String, channel: String ->
+      notice = CallService.Notice(title, text, channel)
     }
 
     Function("play") { base64: String ->
@@ -66,7 +73,7 @@ class OctopVoiceCallModule : Module() {
     }
 
     Function("hasExternalOutput") {
-      audio?.hasHeadset() ?: false
+      audio?.hasHeadset() ?: headsetConnected()
     }
 
     Function("usesInjectedMicrophone") {
@@ -81,6 +88,15 @@ class OctopVoiceCallModule : Module() {
 
   private fun cueSounds(): CallCues = cues ?: CallCues(context).also { cues = it }
 
+  /** Before the call's audio is up (iOS asks the audio session the same way). */
+  private fun headsetConnected(): Boolean {
+    val manager = appContext.reactContext?.getSystemService(AudioManager::class.java) ?: return false
+    return manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { device ->
+      CallRoutes.kindOf(device.type)?.let(CallRoutes::isHeadset) == true
+    }
+  }
+
+  @Synchronized
   private fun startAudio(speaker: Boolean) {
     stopAudio()
     lastBotLevel = -1f
@@ -114,11 +130,20 @@ class OctopVoiceCallModule : Module() {
     )
     audio.start(speaker)
     this.audio = audio
+    CallService.taskRemoved = {
+      // The app was swiped away: JS ends the call (and its socket) on a failed microphone.
+      stopAudio()
+      sendEvent("onInterrupted", mapOf("on" to true, "micFailed" to true))
+    }
+    CallService.start(context, notice)
   }
 
+  @Synchronized
   private fun stopAudio() {
     val current = audio ?: return
     audio = null
+    CallService.taskRemoved = null
+    appContext.reactContext?.let(CallService::stop)
     current.stop()
   }
 

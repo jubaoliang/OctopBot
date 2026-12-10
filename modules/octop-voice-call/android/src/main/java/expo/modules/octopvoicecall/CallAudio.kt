@@ -368,7 +368,8 @@ internal class CallAudio(
     val blocked = echoGuard.block(heard, botLevel, route?.kind == RouteKind.Speaker, player.speaking)
     val silent = muted || paused || blocked || SystemClock.elapsedRealtime() < quietUntil
     if (silent) frame.fill(0)
-    onFrame(frame, if (muted || paused) 0f else heard)
+    // Like iOS: a silent frame reports no level, so our own cues and the model's echo don't light the mic ring.
+    onFrame(frame, if (silent) 0f else heard)
   }
 
   /** Writes the model's voice in 20 ms slices so a cut-in takes effect at once. */
