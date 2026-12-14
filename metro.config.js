@@ -1,7 +1,10 @@
 const path = require('path');
 const { getDefaultConfig } = require('expo/metro-config');
+const { withHarmonyConfig } = require('@expo-harmony/metro-config');
 
-const config = getDefaultConfig(__dirname);
+const projectRoot = __dirname;
+const isHarmony = process.env.EXPO_METRO_TARGET === 'harmony';
+const config = getDefaultConfig(projectRoot);
 
 // SVG as React Native components (design assets from the Ardot file).
 config.transformer.babelTransformerPath = require.resolve('react-native-svg-transformer');
@@ -31,4 +34,15 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
   return context.resolveRequest(context, moduleName, platform);
 };
 
-module.exports = config;
+if (isHarmony) {
+  const blockList = config.resolver.blockList;
+  config.resolver.blockList = [
+    ...(Array.isArray(blockList) ? blockList : blockList ? [blockList] : []),
+    /[\\/]harmony[\\/]/,
+  ];
+}
+
+module.exports = withHarmonyConfig(config, {
+  enabled: isHarmony,
+  projectRoot,
+});
