@@ -21,6 +21,9 @@ patchedDependencies:
   '@expo-harmony/expo-router@57.0.29-harmony.1':
     hash: 3eb011b5a61734e42b9ff328068628a360f74d0fd8fc2cee08dce1847e9b3782
     path: patches/@expo-harmony__expo-router@57.0.29-harmony.1.patch
+  '@react-native-ohos/react-native-svg@15.13.0':
+    hash: 92d08e90b1fcee49fa188d9985c87404d51e7ad499528a44440e411bc1bbefd0
+    path: patches/@react-native-ohos__react-native-svg@15.13.0.patch
 
 importers:
   .:
@@ -148,6 +151,12 @@ importers:
       '@react-native-ohos/react-native-reanimated':
         specifier: 4.1.0-beta.1
         version: 4.1.0-beta.1(d53e2561d3c903c3711df1cf14228a9d)
+      '@react-native-ohos/react-native-svg':
+        specifier: 15.13.0
+        version: 15.13.0(patch_hash=92d08e90b1fcee49fa188d9985c87404d51e7ad499528a44440e411bc1bbefd0)(react-native-svg@15.15.4(react-native@0.86.3(@babel/core@7.29.7)(@react-native-community/cli@15.1.3(typescript@6.0.3))(@react-native/jest-preset@0.86.3(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.3(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3))(react-native@0.86.3(@babel/core@7.29.7)(@react-native-community/cli@15.1.3(typescript@6.0.3))(@react-native/jest-preset@0.86.3(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.3(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3)
+      '@react-native-ohos/react-native-webview':
+        specifier: 13.16.4
+        version: 13.16.4(react-native@0.86.3(@babel/core@7.29.7)(@react-native-community/cli@15.1.3(typescript@6.0.3))(@react-native/jest-preset@0.86.3(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.3(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3)
       '@react-native/metro-config':
         specifier: 0.86.3
         version: 0.86.3(@babel/core@7.29.7)
@@ -3942,6 +3951,25 @@ packages:
       react: '>=19.2.0'
       react-native: '>=0.84.0 <0.85.0'
       react-native-screens: 4.26.2
+
+  '@react-native-ohos/react-native-svg@15.13.0':
+    resolution:
+      {
+        integrity: sha512-1AlCa0xg1krOtCkBG7gvsxSySRLy6Rb24hIAN5ZDZreQV57bMrLBmMkEYjYBzCwscdMhb6jPR1QTNADK6XLYxQ==,
+      }
+    peerDependencies:
+      react: '*'
+      react-native: '*'
+      react-native-svg: 15.15.0
+
+  '@react-native-ohos/react-native-webview@13.16.4':
+    resolution:
+      {
+        integrity: sha512-g9UXFwQfNiJE0HlpinF+/0rxMljokwyzwS+99ZSWWYdekE/LIszB6S8f10omsi60DOeOyTKQ/e6bI+ud+1K4BQ==,
+      }
+    peerDependencies:
+      react: '*'
+      react-native: '*'
 
   '@react-native-ohos/react-native-worklets@1.1.0-beta.1':
     resolution:
@@ -10591,6 +10619,15 @@ packages:
       react: ^18.0.0 || ^19.0.0
       react-dom: ^18.0.0 || ^19.0.0
 
+  react-native-webview@13.16.0:
+    resolution:
+      {
+        integrity: sha512-Nh13xKZWW35C0dbOskD7OX01nQQavOzHbCw9XoZmar4eXCo7AvrYJ0jlUfRVVIJzqINxHlpECYLdmAdFsl9xDA==,
+      }
+    peerDependencies:
+      react: '*'
+      react-native: '*'
+
   react-native-webview@13.16.1:
     resolution:
       {
@@ -15690,6 +15727,20 @@ snapshots:
       react-native-screens: 4.26.2(react-native@0.86.3(@babel/core@7.29.7)(@react-native-community/cli@15.1.3(typescript@6.0.3))(@react-native/jest-preset@0.86.3(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.3(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3)
       warn-once: 0.1.1
 
+  '@react-native-ohos/react-native-svg@15.13.0(patch_hash=92d08e90b1fcee49fa188d9985c87404d51e7ad499528a44440e411bc1bbefd0)(react-native-svg@15.15.4(react-native@0.86.3(@babel/core@7.29.7)(@react-native-community/cli@15.1.3(typescript@6.0.3))(@react-native/jest-preset@0.86.3(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.3(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3))(react-native@0.86.3(@babel/core@7.29.7)(@react-native-community/cli@15.1.3(typescript@6.0.3))(@react-native/jest-preset@0.86.3(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.3(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3)':
+    dependencies:
+      react: 19.2.3
+      react-native: 0.86.3(@babel/core@7.29.7)(@react-native-community/cli@15.1.3(typescript@6.0.3))(@react-native/jest-preset@0.86.3(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.3(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3)
+      react-native-svg: 15.15.4(react-native@0.86.3(@babel/core@7.29.7)(@react-native-community/cli@15.1.3(typescript@6.0.3))(@react-native/jest-preset@0.86.3(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.3(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3)
+
+  '@react-native-ohos/react-native-webview@13.16.4(react-native@0.86.3(@babel/core@7.29.7)(@react-native-community/cli@15.1.3(typescript@6.0.3))(@react-native/jest-preset@0.86.3(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.3(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3)':
+    dependencies:
+      escape-string-regexp: 4.0.0
+      invariant: 2.2.4
+      react: 19.2.3
+      react-native: 0.86.3(@babel/core@7.29.7)(@react-native-community/cli@15.1.3(typescript@6.0.3))(@react-native/jest-preset@0.86.3(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.3(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3)
+      react-native-webview: 13.16.0(react-native@0.86.3(@babel/core@7.29.7)(@react-native-community/cli@15.1.3(typescript@6.0.3))(@react-native/jest-preset@0.86.3(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.3(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3)
+
   '@react-native-ohos/react-native-worklets@1.1.0-beta.1(react-native-worklets@0.11.4(@babel/core@7.29.7)(@react-native/metro-config@0.86.3(@babel/core@7.29.7))(react-native@0.86.3(@babel/core@7.29.7)(@react-native-community/cli@15.1.3(typescript@6.0.3))(@react-native/jest-preset@0.86.3(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.3(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3))(react-native@0.86.3(@babel/core@7.29.7)(@react-native-community/cli@15.1.3(typescript@6.0.3))(@react-native/jest-preset@0.86.3(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.3(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3)':
     dependencies:
       '@babel/core': 7.29.7
@@ -20512,6 +20563,13 @@ snapshots:
       styleq: 0.1.3
     transitivePeerDependencies:
       - encoding
+
+  react-native-webview@13.16.0(react-native@0.86.3(@babel/core@7.29.7)(@react-native-community/cli@15.1.3(typescript@6.0.3))(@react-native/jest-preset@0.86.3(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.3(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3):
+    dependencies:
+      escape-string-regexp: 4.0.0
+      invariant: 2.2.4
+      react: 19.2.3
+      react-native: 0.86.3(@babel/core@7.29.7)(@react-native-community/cli@15.1.3(typescript@6.0.3))(@react-native/jest-preset@0.86.3(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.3(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3)
 
   react-native-webview@13.16.1(react-native@0.86.3(@babel/core@7.29.7)(@react-native-community/cli@15.1.3(typescript@6.0.3))(@react-native/jest-preset@0.86.3(@babel/core@7.29.7)(react@19.2.3))(@react-native/metro-config@0.86.3(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.3))(react@19.2.3):
     dependencies:

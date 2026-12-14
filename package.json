@@ -45,6 +45,8 @@
     "@react-native-oh/react-native-harmony-cli": "0.86.1",
     "@react-native-ohos/react-native-gesture-handler": "2.30.2",
     "@react-native-ohos/react-native-reanimated": "4.1.0-beta.1",
+    "@react-native-ohos/react-native-svg": "15.13.0",
+    "@react-native-ohos/react-native-webview": "13.16.4",
     "@react-native/metro-config": "0.86.3",
     "expo": "57.0.34",
     "expo-asset": "57.0.22",
@@ -159,7 +161,8 @@
     },
     "patchedDependencies": {
       "@expo-harmony/cli@57.0.31-harmony.1": "patches/@expo-harmony__cli@57.0.31-harmony.1.patch",
-      "@expo-harmony/expo-router@57.0.29-harmony.1": "patches/@expo-harmony__expo-router@57.0.29-harmony.1.patch"
+      "@expo-harmony/expo-router@57.0.29-harmony.1": "patches/@expo-harmony__expo-router@57.0.29-harmony.1.patch",
+      "@react-native-ohos/react-native-svg@15.13.0": "patches/@react-native-ohos__react-native-svg@15.13.0.patch"
     }
   },
   "private": true
