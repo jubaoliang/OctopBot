@@ -4,8 +4,10 @@
   "packageManager": "pnpm@10.34.9",
   "main": "expo-router/entry",
   "dependencies": {
+    "@babel/core": "7.29.7",
     "@expo-google-fonts/space-mono": "^0.4.2",
     "@expo-harmony/cli": "57.0.31-harmony.1",
+    "@expo-harmony/config-plugins": "57.0.10-harmony.1",
     "@expo-harmony/expo": "57.0.30-harmony.1",
     "@expo-harmony/expo-asset": "57.0.20-harmony.1",
     "@expo-harmony/expo-audio": "57.0.5-harmony.1",
@@ -24,6 +26,7 @@
     "@expo-harmony/expo-image-manipulator": "57.0.21-harmony.1",
     "@expo-harmony/expo-image-picker": "57.0.20-harmony.1",
     "@expo-harmony/expo-linking": "57.0.13-harmony.1",
+    "@expo-harmony/expo-modules-autolinking": "57.0.16-harmony.1",
     "@expo-harmony/expo-modules-core": "57.0.23-harmony.1",
     "@expo-harmony/expo-notifications": "57.0.23-harmony.1",
     "@expo-harmony/expo-router": "57.0.29-harmony.1",
@@ -35,9 +38,12 @@
     "@expo-harmony/expo-web-browser": "57.0.3-harmony.1",
     "@expo-harmony/metro-config": "57.0.13-harmony.1",
     "@expo-harmony/prebuild-config": "57.0.19-harmony.1",
+    "@expo/metro-config": "~57.0.13",
+    "@expo/metro-runtime": "~57.0.17",
     "@expo/ui": "~57.0.26",
     "@react-native-oh/react-native-harmony": "0.86.1",
     "@react-native-oh/react-native-harmony-cli": "0.86.1",
+    "@react-native/metro-config": "0.86.3",
     "expo": "57.0.34",
     "expo-asset": "57.0.22",
     "expo-audio": "57.0.5",
@@ -69,6 +75,8 @@
     "hermes-compiler": "250829098.0.17",
     "highlight.js": "^11.12.0",
     "lucide-react-native": "^1.72.0",
+    "metro": "0.84.3",
+    "metro-config": "0.84.3",
     "react": "19.2.3",
     "react-dom": "19.2.3",
     "react-native": "0.86.3",
@@ -81,15 +89,7 @@
     "react-native-svg": "15.15.4",
     "react-native-web": "0.21.2",
     "react-native-webview": "13.16.1",
-    "react-native-worklets": "0.11.4",
-    "@babel/core": "7.29.7",
-    "@expo-harmony/config-plugins": "57.0.10-harmony.1",
-    "@expo-harmony/expo-modules-autolinking": "57.0.16-harmony.1",
-    "@expo/metro-config": "~57.0.13",
-    "@expo/metro-runtime": "~57.0.17",
-    "@react-native/metro-config": "0.86.3",
-    "metro": "0.84.3",
-    "metro-config": "0.84.3"
+    "react-native-worklets": "0.11.4"
   },
   "devDependencies": {
     "@commitlint/cli": "^21.2.4",
@@ -154,6 +154,9 @@
       "metro-config": "0.84.3",
       "metro-resolver": "0.84.3",
       "metro-runtime": "0.84.3"
+    },
+    "patchedDependencies": {
+      "@expo-harmony/cli@57.0.31-harmony.1": "patches/@expo-harmony__cli@57.0.31-harmony.1.patch"
     }
   },
   "private": true

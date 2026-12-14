@@ -149,6 +149,7 @@
         }
       ],
       "@expo-harmony/expo-status-bar",
+      "./plugins/with-harmony-normalized-ohmurl.js",
       "@expo-harmony/prebuild-config"
     ],
     "experiments": {

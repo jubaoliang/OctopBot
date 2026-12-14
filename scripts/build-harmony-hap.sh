@@ -10,6 +10,25 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
+if [[ "$(uname -s)" == "Darwin" && -d "/Applications/DevEco-Studio.app/Contents" ]]; then
+  DEVECO_CONTENTS="/Applications/DevEco-Studio.app/Contents"
+  if [[ -z "${DEVECO_SDK_HOME:-}" && -d "$DEVECO_CONTENTS/sdk" ]]; then
+    export DEVECO_SDK_HOME="$DEVECO_CONTENTS/sdk"
+  fi
+  if [[ -z "${JAVA_HOME:-}" && -d "$DEVECO_CONTENTS/jbr/Contents/Home" ]]; then
+    export JAVA_HOME="$DEVECO_CONTENTS/jbr/Contents/Home"
+  fi
+  for bin_dir in \
+    "$DEVECO_CONTENTS/jbr/Contents/Home/bin" \
+    "$DEVECO_CONTENTS/tools/ohpm/bin" \
+    "$DEVECO_CONTENTS/tools/hvigor/bin" \
+    "$DEVECO_CONTENTS/sdk/default/openharmony/toolchains"; do
+    if [[ -d "$bin_dir" && ":$PATH:" != *":$bin_dir:"* ]]; then
+      export PATH="$bin_dir:$PATH"
+    fi
+  done
+fi
+
 for tool in ohpm hvigorw; do
   if ! command -v "$tool" >/dev/null 2>&1; then
     echo "error: '$tool' not found in PATH. Install HarmonyOS Command Line Tools / DevEco Studio first." >&2
