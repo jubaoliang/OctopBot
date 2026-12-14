@@ -144,5 +144,17 @@
       "path": "cz-conventional-changelog"
     }
   },
+  "pnpm": {
+    "overrides": {
+      "@expo/dom-webview": "57.0.1",
+      "@expo/log-box": "57.0.5",
+      "@expo/metro-runtime": "57.0.19",
+      "expo-image-loader": "57.0.1",
+      "metro": "0.84.3",
+      "metro-config": "0.84.3",
+      "metro-resolver": "0.84.3",
+      "metro-runtime": "0.84.3"
+    }
+  },
   "private": true
 }

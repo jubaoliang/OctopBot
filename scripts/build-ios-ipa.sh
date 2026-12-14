@@ -19,8 +19,14 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
   exit 1
 fi
 
-if ! command -v xcodebuild >/dev/null 2>&1; then
-  echo "error: xcodebuild not found. Install Xcode and select it with xcode-select." >&2
+if [[ -z "${DEVELOPER_DIR:-}" ]] && ! xcodebuild -version >/dev/null 2>&1; then
+  if [[ -d "/Applications/Xcode.app/Contents/Developer" ]]; then
+    export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
+  fi
+fi
+
+if ! xcodebuild -version >/dev/null 2>&1; then
+  echo "error: xcodebuild is unusable. Install Xcode and select it with xcode-select (or set DEVELOPER_DIR)." >&2
   exit 1
 fi
 
