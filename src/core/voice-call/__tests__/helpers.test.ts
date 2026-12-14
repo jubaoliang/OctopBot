@@ -21,9 +21,12 @@ import {
   cleanKey,
   cleanModel,
   cleanRealtimeUrl,
+  closeError,
   DEFAULT_REALTIME_MODEL,
   DEFAULT_REALTIME_URL,
   eventError,
+  newCallId,
+  realtimeHeaders,
   handshakeStatus,
   keyHint,
   sessionConfig,
@@ -140,6 +143,32 @@ describe('realtime', () => {
     expect(statusError(402).code).toBe('VOICE_CALL_KEY_NO_BALANCE');
     expect(statusError(429).code).toBe('VOICE_CALL_BUSY');
     expect(statusError(500).code).toBe('NETWORK_ERROR');
+  });
+
+  it('names Lynxce refusals as Lynxce problems', () => {
+    expect(statusError(401, 'lynxce').code).toBe('LYNXCE_KEY_INVALID');
+    expect(statusError(402, 'lynxce').code).toBe('LYNXCE_NO_CREDITS');
+    expect(eventError({ code: 'InvalidApiKey' }, 'lynxce').code).toBe('LYNXCE_KEY_INVALID');
+    expect(closeError(4401)?.code).toBe('LYNXCE_KEY_INVALID');
+    expect(closeError(4402)?.code).toBe('LYNXCE_NO_CREDITS');
+    expect(closeError(4429)?.code).toBe('VOICE_CALL_BUSY');
+    expect(closeError(4503)?.code).toBe('VOICE_CALL_UNAVAILABLE');
+    expect(closeError(1000)).toBeNull();
+    expect(closeError(null)).toBeNull();
+    expect(isKeyProblem('LYNXCE_NO_CREDITS')).toBe(true);
+  });
+
+  it('adds the relay headers only on the Lynxce line', () => {
+    const base = { apiKey: 'lk-1', url: 'wss://x.test/realtime', model: 'm' };
+    expect(realtimeHeaders({ ...base, provider: 'dashscope' }, 'c1')).toEqual({
+      Authorization: 'Bearer lk-1',
+    });
+    expect(realtimeHeaders({ ...base, provider: 'lynxce' }, 'c1')).toEqual({
+      'X-Lynxce-App': 'octopbot',
+      'X-Lynxce-Call-Id': 'c1',
+      Authorization: 'Bearer lk-1',
+    });
+    expect(newCallId(() => 0.5)).toBe('8'.repeat(24));
   });
 
   it('maps session errors', () => {

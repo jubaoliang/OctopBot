@@ -450,7 +450,13 @@ export function SettingsScreen() {
             <SettingsSection title={strings.call.settingsTitle}>
               <SettingsRow
                 title={strings.call.settingsTitle}
-                value={callSettings.keyHint ? strings.call.modeOwnKey : strings.call.modeNone}
+                value={
+                  callSettings.keyHint
+                    ? callSettings.prefs.provider === 'lynxce'
+                      ? strings.call.modeLynxce
+                      : strings.call.modeOwnKey
+                    : strings.call.modeNone
+                }
                 disclosure
                 last
                 testID="settings-voice-call"

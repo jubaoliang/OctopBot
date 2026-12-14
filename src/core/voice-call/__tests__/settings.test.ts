@@ -1,6 +1,11 @@
-import { DEFAULT_REALTIME_MODEL, DEFAULT_REALTIME_URL } from '../realtime';
+import { DEFAULT_REALTIME_MODEL, DEFAULT_REALTIME_URL, LYNXCE_REALTIME_URL } from '../realtime';
 import {
+  CALL_KEY_STORAGE,
+  CALL_LYNXCE_KEY_STORAGE,
+  DEFAULT_CALL_ENDPOINT,
   DEFAULT_CALL_PREFS,
+  endpointFor,
+  keyStorageFor,
   hasOwnVoice,
   isDefaultEndpoint,
   parseCallEndpoint,
@@ -50,6 +55,35 @@ describe('call preferences', () => {
     prefs = withAgentVoice(prefs, 'a', null);
     expect(hasOwnVoice(prefs, 'a')).toBe(false);
     expect(DEFAULT_CALL_PREFS.agentVoices).toEqual({});
+  });
+});
+
+describe('call line', () => {
+  it('defaults to the Qwen key and keeps a stored Lynxce choice', () => {
+    expect(parseCallPrefs(null).provider).toBe('dashscope');
+    expect(parseCallPrefs(JSON.stringify({ provider: 'lynxce' })).provider).toBe('lynxce');
+    expect(parseCallPrefs(JSON.stringify({ provider: 'other' })).provider).toBe('dashscope');
+  });
+
+  it('keeps one key slot per line', () => {
+    expect(keyStorageFor('dashscope')).toBe(CALL_KEY_STORAGE);
+    expect(keyStorageFor('lynxce')).toBe(CALL_LYNXCE_KEY_STORAGE);
+  });
+
+  it('sends Lynxce calls to the relay and Qwen calls to the saved endpoint', () => {
+    const custom = { url: 'wss://own.test/realtime', model: 'm2' };
+    expect(endpointFor('lynxce', 'k', custom)).toEqual({
+      provider: 'lynxce',
+      apiKey: 'k',
+      url: LYNXCE_REALTIME_URL,
+      model: DEFAULT_REALTIME_MODEL,
+    });
+    expect(endpointFor('dashscope', 'k', custom)).toEqual({
+      provider: 'dashscope',
+      apiKey: 'k',
+      ...custom,
+    });
+    expect(endpointFor('dashscope', 'k', DEFAULT_CALL_ENDPOINT).url).toBe(DEFAULT_REALTIME_URL);
   });
 });
 

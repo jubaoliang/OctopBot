@@ -28,6 +28,7 @@ import {
 import type { CallState } from './policy';
 import {
   CallError,
+  closeError,
   eventError,
   handshakeStatus,
   isIdleClose,
@@ -334,7 +335,7 @@ export class CallEngine {
             if (event.type === 'session.updated') {
               settle(null);
             } else if (event.type === 'error') {
-              settle(eventError(event.error));
+              settle(eventError(event.error, endpoint.provider));
             }
             return;
           }
@@ -345,12 +346,22 @@ export class CallEngine {
         onError: message => {
           if (!settled) {
             const status = handshakeStatus(message);
-            settle(status === null ? new CallError('NETWORK_ERROR') : statusError(status));
+            settle(
+              status === null
+                ? new CallError('NETWORK_ERROR')
+                : statusError(status, endpoint.provider),
+            );
           }
         },
-        onClose: () => {
+        onClose: code => {
+          const refused = closeError(code);
           if (!settled) {
-            settle(new CallError('NETWORK_ERROR'));
+            settle(refused ?? new CallError('NETWORK_ERROR'));
+            return;
+          }
+          if (refused && upstream && this.upstream === upstream && !this.ended) {
+            // The relay ended the call on purpose (credits ran out, key revoked): no redial.
+            this.fail(refused);
             return;
           }
           if (upstream) {
@@ -878,15 +889,15 @@ export function testRealtimeKey(
         if (event?.type === 'session.updated') {
           finish(null);
         } else if (event?.type === 'error') {
-          finish(eventError(event.error).code);
+          finish(eventError(event.error, endpoint.provider).code);
         }
       },
       onError: message => {
         const status = handshakeStatus(message);
-        finish(status === null ? 'NETWORK_ERROR' : statusError(status).code);
+        finish(status === null ? 'NETWORK_ERROR' : statusError(status, endpoint.provider).code);
       },
-      onClose: () => {
-        finish('NETWORK_ERROR');
+      onClose: code => {
+        finish(closeError(code)?.code ?? 'NETWORK_ERROR');
       },
     });
   });

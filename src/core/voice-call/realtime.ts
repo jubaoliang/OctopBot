@@ -3,20 +3,38 @@
  * settings, and how its refusals map to the codes the call screen explains.
  * Pure TypeScript.
  *
- * The phone talks to Alibaba Cloud Model Studio (DashScope) directly with
- * the user's own API key; nothing goes through the Octop server or any
- * relay. The wire is the model's own event protocol (`session.update`,
- * `input_audio_buffer.append`, `response.audio.delta`, …).
+ * The phone connects with a key the user pasted, through one of two routes:
+ * - `dashscope`: Alibaba Cloud Model Studio directly, billed by Alibaba Cloud;
+ * - `lynxce`: Lynxce's realtime relay with a Lynxce open-gateway key, billed
+ *   in Lynxce credits (the relay holds the model key).
+ * Nothing goes through the Octop server. Both speak the model's own event
+ * protocol (`session.update`, `input_audio_buffer.append`,
+ * `response.audio.delta`, …); the relay adds `lynxce.*` events, which the
+ * call ignores.
  */
 
 export const DEFAULT_REALTIME_URL = 'wss://dashscope.aliyuncs.com/api-ws/v1/realtime';
 export const DEFAULT_REALTIME_MODEL = 'qwen-audio-3.1-realtime-flash';
+export const LYNXCE_REALTIME_URL = 'wss://api.lynxce.cn/api/v1/realtime';
+
+/** Whose key a call uses. */
+export type CallProvider = 'dashscope' | 'lynxce';
+export const CALL_PROVIDERS: readonly CallProvider[] = ['dashscope', 'lynxce'];
+
+export function isCallProvider(value: unknown): value is CallProvider {
+  return value === 'dashscope' || value === 'lynxce';
+}
+
+/** The relay serves open-gateway keys only for this app id. */
+const LYNXCE_APP_HEADER = { 'X-Lynxce-App': 'octopbot' } as const;
+const LYNXCE_CALL_ID_HEADER = 'X-Lynxce-Call-Id';
 
 export const INPUT_RATE = 16_000;
 export const OUTPUT_RATE = 24_000;
 export const MAX_KEY_LENGTH = 256;
 
 export interface RealtimeEndpoint {
+  provider: CallProvider;
   apiKey: string;
   /** `wss://…/realtime`; the model goes in the query. */
   url: string;
@@ -61,8 +79,24 @@ export function realtimeUrl(endpoint: RealtimeEndpoint): string {
   return `${endpoint.url}?model=${encodeURIComponent(endpoint.model)}`;
 }
 
-export function realtimeHeaders(endpoint: RealtimeEndpoint): Record<string, string> {
-  return { Authorization: `Bearer ${endpoint.apiKey}` };
+/** A fresh id for one relay connection; the relay bills and logs by it. */
+export function newCallId(random: () => number = Math.random): string {
+  let id = '';
+  for (let i = 0; i < 24; i += 1) {
+    id += Math.floor(random() * 16).toString(16);
+  }
+  return id;
+}
+
+export function realtimeHeaders(
+  endpoint: RealtimeEndpoint,
+  callId: string = newCallId(),
+): Record<string, string> {
+  const auth = { Authorization: `Bearer ${endpoint.apiKey}` };
+  if (endpoint.provider === 'lynxce') {
+    return { ...LYNXCE_APP_HEADER, [LYNXCE_CALL_ID_HEADER]: callId, ...auth };
+  }
+  return auth;
 }
 
 /**
@@ -93,6 +127,8 @@ export type CallErrorCode =
   | 'VOICE_CALL_KEY_REQUIRED'
   | 'VOICE_CALL_KEY_INVALID'
   | 'VOICE_CALL_KEY_NO_BALANCE'
+  | 'LYNXCE_KEY_INVALID'
+  | 'LYNXCE_NO_CREDITS'
   | 'VOICE_CALL_UNAVAILABLE'
   | 'VOICE_CALL_BUSY'
   | 'NETWORK_ERROR'
@@ -106,13 +142,21 @@ export class CallError extends Error {
   }
 }
 
+function keyInvalid(provider: CallProvider): CallError {
+  return new CallError(provider === 'lynxce' ? 'LYNXCE_KEY_INVALID' : 'VOICE_CALL_KEY_INVALID');
+}
+
+function noBalance(provider: CallProvider): CallError {
+  return new CallError(provider === 'lynxce' ? 'LYNXCE_NO_CREDITS' : 'VOICE_CALL_KEY_NO_BALANCE');
+}
+
 /** A refused handshake, by its HTTP status. */
-export function statusError(status: number): CallError {
+export function statusError(status: number, provider: CallProvider = 'dashscope'): CallError {
   if (status === 401 || status === 403) {
-    return new CallError('VOICE_CALL_KEY_INVALID');
+    return keyInvalid(provider);
   }
   if (status === 402) {
-    return new CallError('VOICE_CALL_KEY_NO_BALANCE');
+    return noBalance(provider);
   }
   if (status === 429) {
     return new CallError('VOICE_CALL_BUSY');
@@ -143,18 +187,37 @@ const KEY_INVALID = new Set(['invalidapikey', 'invalid_api_key', 'accessdenied',
 const NO_BALANCE = new Set(['arrearage', 'insufficient_quota', 'accessdenied.unpurchased']);
 
 /** An `error` event while the session starts. */
-export function eventError(error: unknown): CallError {
+export function eventError(error: unknown, provider: CallProvider = 'dashscope'): CallError {
   if (error !== null && typeof error === 'object') {
     const code = (error as { code?: unknown }).code;
     const normalized = (typeof code === 'string' ? code : '').toLowerCase();
     if (KEY_INVALID.has(normalized)) {
-      return new CallError('VOICE_CALL_KEY_INVALID');
+      return keyInvalid(provider);
     }
     if (NO_BALANCE.has(normalized)) {
-      return new CallError('VOICE_CALL_KEY_NO_BALANCE');
+      return noBalance(provider);
     }
   }
   return new CallError('VOICE_CALL_UNAVAILABLE');
+}
+
+/**
+ * The relay's own close codes (4401 key refused, 4402 out of credits, 4429
+ * busy, 4503 calls switched off); null for any other close.
+ */
+export function closeError(code: number | null): CallError | null {
+  switch (code) {
+    case 4401:
+      return new CallError('LYNXCE_KEY_INVALID');
+    case 4402:
+      return new CallError('LYNXCE_NO_CREDITS');
+    case 4429:
+      return new CallError('VOICE_CALL_BUSY');
+    case 4503:
+      return new CallError('VOICE_CALL_UNAVAILABLE');
+    default:
+      return null;
+  }
 }
 
 /** The model closes a session after a few silent minutes; reconnect without a banner. */

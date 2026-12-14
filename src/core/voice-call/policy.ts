@@ -139,6 +139,8 @@ export const KEY_CODES = [
   'VOICE_CALL_KEY_REQUIRED',
   'VOICE_CALL_KEY_INVALID',
   'VOICE_CALL_KEY_NO_BALANCE',
+  'LYNXCE_KEY_INVALID',
+  'LYNXCE_NO_CREDITS',
 ] as const;
 
 export function isKeyProblem(code: string | null | undefined): boolean {

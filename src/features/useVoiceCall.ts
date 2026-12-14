@@ -30,7 +30,7 @@ import {
   type PersonaFile,
 } from '@/core/voice-call/prompts';
 import type { CallErrorCode } from '@/core/voice-call/realtime';
-import { voiceFor } from '@/core/voice-call/settings';
+import { endpointFor, voiceFor } from '@/core/voice-call/settings';
 import { sameTaskEvent, threadTaskEvent, type ThreadTaskView } from '@/core/voice-call/thread-task';
 import type { ChatTurn } from '@/core/chat/turn-reducer';
 import { useAuth } from '@/features/auth';
@@ -426,11 +426,7 @@ export function useVoiceCall({
         }
       });
       const engine = new CallEngine({
-        endpoint: endpoint ?? {
-          apiKey: '',
-          url: current.endpoint.url,
-          model: current.endpoint.model,
-        },
+        endpoint: endpoint ?? endpointFor(current.prefs.provider, '', current.endpoint),
         voice: voiceFor(current.prefs, agentId),
         greeting: current.prefs.greeting,
         locale,

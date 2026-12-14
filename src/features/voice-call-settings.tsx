@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 
-import { cleanKey, keyHint as hintFor } from '@/core/voice-call/realtime';
+import { cleanKey, keyHint as hintFor, type CallProvider } from '@/core/voice-call/realtime';
 import {
   CALL_ENDPOINT_STORAGE,
   CALL_KEY_STORAGE,
+  CALL_LYNXCE_KEY_STORAGE,
   CALL_PREFS_STORAGE,
   DEFAULT_CALL_ENDPOINT,
   DEFAULT_CALL_PREFS,
+  endpointFor,
+  keyStorageFor,
   parseCallEndpoint,
   parseCallPrefs,
   serializeCallEndpoint,
@@ -23,8 +26,9 @@ import type { SecureStorage } from '@/platform/secure-storage';
 
 /**
  * Voice-call settings on this device: preferences, the realtime endpoint and
- * the user's own API key, all in the platform secure storage. The key is read
- * when a call starts and is never held in React state; only its hint is.
+ * the user's keys (their own Qwen key and a Lynxce key, one slot each), all in
+ * the platform secure storage. A key is read when a call starts and is never
+ * held in React state; only its hint is.
  */
 export function VoiceCallSettingsProvider({
   storage,
@@ -36,7 +40,10 @@ export function VoiceCallSettingsProvider({
   const [ready, setReady] = useState(false);
   const [prefs, setPrefs] = useState<CallPrefs>(DEFAULT_CALL_PREFS);
   const [endpoint, setEndpoint] = useState<CallEndpoint>(DEFAULT_CALL_ENDPOINT);
-  const [keyHint, setKeyHint] = useState<string | null>(null);
+  const [hints, setHints] = useState<Record<CallProvider, string | null>>({
+    dashscope: null,
+    lynxce: null,
+  });
   const prefsRef = useRef(prefs);
   // Changes made before the stored values arrive are laid over them.
   const pending = useRef<((value: CallPrefs) => CallPrefs)[] | null>([]);
@@ -62,7 +69,8 @@ export function VoiceCallSettingsProvider({
       read(CALL_PREFS_STORAGE),
       read(CALL_ENDPOINT_STORAGE),
       read(CALL_KEY_STORAGE),
-    ]).then(([rawPrefs, rawEndpoint, key]) => {
+      read(CALL_LYNXCE_KEY_STORAGE),
+    ]).then(([rawPrefs, rawEndpoint, key, lynxceKey]) => {
       if (cancelled) {
         return;
       }
@@ -78,7 +86,10 @@ export function VoiceCallSettingsProvider({
         void storage.set(CALL_PREFS_STORAGE, serializeCallPrefs(next)).catch(() => undefined);
       }
       setEndpoint(parseCallEndpoint(rawEndpoint));
-      setKeyHint(key ? hintFor(key) : null);
+      setHints({
+        dashscope: key ? hintFor(key) : null,
+        lynxce: lynxceKey ? hintFor(lynxceKey) : null,
+      });
       setReady(true);
     });
     return () => {
@@ -97,22 +108,24 @@ export function VoiceCallSettingsProvider({
     [commit],
   );
 
+  const provider = prefs.provider;
+
   const saveKey = useCallback(
     async (raw: string) => {
       const key = cleanKey(raw);
       if (!key) {
         throw new Error('invalid key');
       }
-      await storage.set(CALL_KEY_STORAGE, key);
-      setKeyHint(hintFor(key));
+      await storage.set(keyStorageFor(provider), key);
+      setHints(current => ({ ...current, [provider]: hintFor(key) }));
     },
-    [storage],
+    [storage, provider],
   );
 
   const removeKey = useCallback(async () => {
-    await storage.delete(CALL_KEY_STORAGE);
-    setKeyHint(null);
-  }, [storage]);
+    await storage.delete(keyStorageFor(provider));
+    setHints(current => ({ ...current, [provider]: null }));
+  }, [storage, provider]);
 
   const saveEndpoint = useCallback(
     async (next: CallEndpoint) => {
@@ -123,17 +136,17 @@ export function VoiceCallSettingsProvider({
   );
 
   const readEndpoint = useCallback(async () => {
-    const key = await storage.get(CALL_KEY_STORAGE).catch(() => null);
+    const key = await storage.get(keyStorageFor(provider)).catch(() => null);
     const apiKey = key ? cleanKey(key) : null;
-    return apiKey ? { apiKey, url: endpoint.url, model: endpoint.model } : null;
-  }, [storage, endpoint]);
+    return apiKey ? endpointFor(provider, apiKey, endpoint) : null;
+  }, [storage, endpoint, provider]);
 
   const value: VoiceCallSettingsValue = {
     ready,
     prefs,
     update,
     setAgentVoice,
-    keyHint,
+    keyHint: hints[provider],
     endpoint,
     saveKey,
     removeKey,

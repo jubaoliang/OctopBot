@@ -23,6 +23,7 @@ import {
   DEFAULT_REALTIME_MODEL,
   DEFAULT_REALTIME_URL,
   type CallErrorCode,
+  type CallProvider,
 } from '@/core/voice-call/realtime';
 import { DEFAULT_CALL_ENDPOINT, isDefaultEndpoint } from '@/core/voice-call/settings';
 import { findVoice } from '@/core/voice-call/voices';
@@ -39,6 +40,11 @@ import { layout, radius, typeScale, useReadableGutters, useTokens } from '@/them
 
 type KeyTest = { ok: true } | { ok: false; code: CallErrorCode };
 
+/** The key section's copy for the chosen line. */
+function keyCopy(provider: CallProvider, strings: Dict) {
+  return provider === 'lynxce' ? strings.call.lynxceKey : strings.call.key;
+}
+
 /** Why a key test failed, as the user should read it: whose problem it is. */
 function keyProblem(code: CallErrorCode, strings: Dict): string {
   switch (code) {
@@ -46,6 +52,10 @@ function keyProblem(code: CallErrorCode, strings: Dict): string {
       return strings.call.key.invalid;
     case 'VOICE_CALL_KEY_NO_BALANCE':
       return strings.call.key.noBalance;
+    case 'LYNXCE_KEY_INVALID':
+      return strings.call.lynxceKey.invalid;
+    case 'LYNXCE_NO_CREDITS':
+      return strings.call.lynxceKey.noBalance;
     case 'VOICE_CALL_KEY_REQUIRED':
       return strings.call.key.requiredTitle;
     default:
@@ -55,7 +65,8 @@ function keyProblem(code: CallErrorCode, strings: Dict): string {
 
 /**
  * 设置 → 语音通话: the default voice, the greeting, the default output, the
- * user's own Qwen API key and (advanced) the realtime endpoint. Everything
+ * call line (the user's own Qwen API key, or a Lynxce key through the Lynxce
+ * relay), its key and (advanced, Qwen only) the realtime endpoint. Everything
  * stays on this device; the key goes only to the realtime service.
  */
 export function VoiceCallSettingsScreen() {
@@ -79,6 +90,8 @@ export function VoiceCallSettingsScreen() {
   const [advanced, setAdvanced] = useState(false);
 
   const voice = findVoice(prefs.voice);
+  const provider = prefs.provider;
+  const copy = keyCopy(provider, strings);
 
   const saveKey = async () => {
     const cleaned = cleanKey(key);
@@ -117,7 +130,7 @@ export function VoiceCallSettingsScreen() {
 
   const removeKey = () => {
     haptics.notify('warning');
-    Alert.alert(strings.call.key.removeConfirm, undefined, [
+    Alert.alert(copy.removeConfirm, undefined, [
       { text: strings.common.cancel, style: 'cancel' },
       {
         text: strings.call.key.remove,
@@ -228,8 +241,44 @@ export function VoiceCallSettingsScreen() {
           </SettingsSection>
 
           <SettingsSection
-            title={strings.call.key.section}
-            footer={keyError ?? strings.call.key.footer}
+            footer={
+              keyHint
+                ? provider === 'lynxce'
+                  ? strings.call.modeLynxceFooter
+                  : strings.call.modeOwnKeyFooter
+                : strings.call.modeNoneFooter
+            }
+          >
+            <MenuPickerRow
+              title={strings.call.provider}
+              value={provider}
+              options={[
+                { id: 'dashscope', label: strings.call.providerDashscope, symbol: 'key' },
+                {
+                  id: 'lynxce',
+                  label: strings.call.providerLynxce,
+                  symbol: 'antenna.radiowaves.left.and.right',
+                },
+              ]}
+              onChange={next => {
+                if (next !== provider) {
+                  haptics.selection();
+                  setKey('');
+                  setKeyError(null);
+                  setTest(null);
+                  settings.update({ provider: next });
+                }
+              }}
+              cancelLabel={strings.common.cancel}
+              dismissLabel={strings.common.close}
+              last
+              testID="call-provider"
+            />
+          </SettingsSection>
+
+          <SettingsSection
+            title={copy.section}
+            footer={keyError ?? copy.footer}
             footerTone={keyError ? 'danger' : 'plain'}
           >
             {keyHint ? (
@@ -313,9 +362,7 @@ export function VoiceCallSettingsScreen() {
                     setKey(text);
                     setKeyError(null);
                   }}
-                  placeholder={
-                    keyHint ? strings.call.key.replacePlaceholder : strings.call.key.placeholder
-                  }
+                  placeholder={keyHint ? strings.call.key.replacePlaceholder : copy.placeholder}
                   placeholderTextColor={t.textPlaceholder}
                   secureTextEntry
                   autoCapitalize="none"
@@ -323,7 +370,7 @@ export function VoiceCallSettingsScreen() {
                   autoComplete="off"
                   textContentType="none"
                   importantForAutofill="no"
-                  accessibilityLabel={strings.call.key.section}
+                  accessibilityLabel={copy.section}
                   returnKeyType="done"
                   onSubmitEditing={() => void saveKey()}
                   style={[styles.inlineField, { color: t.textBody }]}
@@ -360,103 +407,94 @@ export function VoiceCallSettingsScreen() {
             ) : null}
           </SettingsSection>
 
-          <SettingsSection
-            footer={keyHint ? strings.call.modeOwnKeyFooter : strings.call.modeNoneFooter}
-          >
-            <SettingsRow
-              title={strings.call.mode}
-              value={keyHint ? strings.call.modeOwnKey : strings.call.modeNone}
-              last
-              testID="call-mode"
-            />
-          </SettingsSection>
-
-          <SettingsSection
-            title={strings.call.endpoint}
-            footer={endpointError ?? (advanced ? strings.call.endpointFooter : undefined)}
-            footerTone={endpointError ? 'danger' : 'plain'}
-          >
-            <PressableHighlight
-              accessibilityRole="button"
-              accessibilityLabel={`${strings.call.endpointTitle}, ${
-                customEndpoint ? strings.call.endpointCustom : strings.call.endpointDefault
-              }`}
-              accessibilityState={{ expanded: advanced }}
-              highlightInset="inset"
-              highlightRadius={radius.field}
-              onPress={() => {
-                haptics.selection();
-                setAdvanced(open => !open);
-              }}
-              style={styles.iconRow}
-              testID="call-endpoint-toggle"
+          {provider === 'dashscope' ? (
+            <SettingsSection
+              title={strings.call.endpoint}
+              footer={endpointError ?? (advanced ? strings.call.endpointFooter : undefined)}
+              footerTone={endpointError ? 'danger' : 'plain'}
             >
-              <SlidersHorizontal size={20} color={t.textTertiary} />
-              <View
-                style={[
-                  styles.iconRowBody,
-                  { borderBottomColor: t.separator },
-                  advanced ? null : styles.rowBodyLast,
-                ]}
+              <PressableHighlight
+                accessibilityRole="button"
+                accessibilityLabel={`${strings.call.endpointTitle}, ${
+                  customEndpoint ? strings.call.endpointCustom : strings.call.endpointDefault
+                }`}
+                accessibilityState={{ expanded: advanced }}
+                highlightInset="inset"
+                highlightRadius={radius.field}
+                onPress={() => {
+                  haptics.selection();
+                  setAdvanced(open => !open);
+                }}
+                style={styles.iconRow}
+                testID="call-endpoint-toggle"
               >
-                <Text style={[styles.rowTitle, { color: t.textBody }]}>
-                  {strings.call.endpointTitle}
-                </Text>
-                <Text style={[styles.rowValue, { color: t.textSecondary }]}>
-                  {customEndpoint ? strings.call.endpointCustom : strings.call.endpointDefault}
-                </Text>
-                <ChevronRight
-                  size={18}
-                  color={t.textPlaceholder}
-                  style={{ transform: [{ rotate: advanced ? '90deg' : '0deg' }] }}
-                />
-              </View>
-            </PressableHighlight>
-            {advanced ? (
-              <>
-                <StackedField
-                  label={strings.call.endpointUrl}
-                  value={url}
-                  placeholder={DEFAULT_REALTIME_URL}
-                  keyboardType="url"
-                  onChangeText={text => {
-                    setUrl(text);
-                    setEndpointError(null);
-                  }}
-                  testID="call-endpoint-url"
-                />
-                <StackedField
-                  label={strings.call.endpointModel}
-                  value={model}
-                  placeholder={DEFAULT_REALTIME_MODEL}
-                  onChangeText={text => {
-                    setModel(text);
-                    setEndpointError(null);
-                  }}
-                  last={!endpointChanged && !customEndpoint}
-                  testID="call-endpoint-model"
-                />
-                {endpointChanged ? (
-                  <SettingsRow
-                    title={strings.call.endpointSave}
-                    action
-                    last={!customEndpoint}
-                    testID="call-endpoint-save"
-                    onPress={() => void saveEndpoint()}
+                <SlidersHorizontal size={20} color={t.textTertiary} />
+                <View
+                  style={[
+                    styles.iconRowBody,
+                    { borderBottomColor: t.separator },
+                    advanced ? null : styles.rowBodyLast,
+                  ]}
+                >
+                  <Text style={[styles.rowTitle, { color: t.textBody }]}>
+                    {strings.call.endpointTitle}
+                  </Text>
+                  <Text style={[styles.rowValue, { color: t.textSecondary }]}>
+                    {customEndpoint ? strings.call.endpointCustom : strings.call.endpointDefault}
+                  </Text>
+                  <ChevronRight
+                    size={18}
+                    color={t.textPlaceholder}
+                    style={{ transform: [{ rotate: advanced ? '90deg' : '0deg' }] }}
                   />
-                ) : null}
-                {customEndpoint ? (
-                  <SettingsRow
-                    title={strings.call.endpointReset}
-                    destructive
-                    last
-                    testID="call-endpoint-reset"
-                    onPress={() => void resetEndpoint()}
+                </View>
+              </PressableHighlight>
+              {advanced ? (
+                <>
+                  <StackedField
+                    label={strings.call.endpointUrl}
+                    value={url}
+                    placeholder={DEFAULT_REALTIME_URL}
+                    keyboardType="url"
+                    onChangeText={text => {
+                      setUrl(text);
+                      setEndpointError(null);
+                    }}
+                    testID="call-endpoint-url"
                   />
-                ) : null}
-              </>
-            ) : null}
-          </SettingsSection>
+                  <StackedField
+                    label={strings.call.endpointModel}
+                    value={model}
+                    placeholder={DEFAULT_REALTIME_MODEL}
+                    onChangeText={text => {
+                      setModel(text);
+                      setEndpointError(null);
+                    }}
+                    last={!endpointChanged && !customEndpoint}
+                    testID="call-endpoint-model"
+                  />
+                  {endpointChanged ? (
+                    <SettingsRow
+                      title={strings.call.endpointSave}
+                      action
+                      last={!customEndpoint}
+                      testID="call-endpoint-save"
+                      onPress={() => void saveEndpoint()}
+                    />
+                  ) : null}
+                  {customEndpoint ? (
+                    <SettingsRow
+                      title={strings.call.endpointReset}
+                      destructive
+                      last
+                      testID="call-endpoint-reset"
+                      onPress={() => void resetEndpoint()}
+                    />
+                  ) : null}
+                </>
+              ) : null}
+            </SettingsSection>
+          ) : null}
         </KeyboardAwareScrollView>
       </SafeAreaView>
     </View>

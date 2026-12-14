@@ -15,10 +15,10 @@ export interface VoiceCallSettingsValue {
   update: (patch: Partial<CallPrefs>) => void;
   /** Gives an expert its own call voice, or (null) lets it follow the default. */
   setAgentVoice: (agentId: string, voice: string | null) => void;
-  /** "****ab12" for the saved key; null when there is none. Never the key. */
+  /** "****ab12" for the saved key of `prefs.provider`; null when there is none. Never the key. */
   keyHint: string | null;
   endpoint: CallEndpoint;
-  /** Stores a cleaned key in secure storage. */
+  /** Stores a cleaned key for `prefs.provider` in secure storage. */
   saveKey: (key: string) => Promise<void>;
   removeKey: () => Promise<void>;
   saveEndpoint: (endpoint: CallEndpoint) => Promise<void>;

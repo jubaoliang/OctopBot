@@ -74,7 +74,12 @@ function setup(overrides: Partial<CallEngineOptions> = {}) {
     return socket;
   };
   const engine = new CallEngine({
-    endpoint: { apiKey: 'sk-test-key-0000', url: 'wss://example.test/realtime', model: 'm1' },
+    endpoint: {
+      provider: 'dashscope',
+      apiKey: 'sk-test-key-0000',
+      url: 'wss://example.test/realtime',
+      model: 'm1',
+    },
     voice: 'longanqian_v3.1',
     greeting: false,
     locale: 'en',
@@ -466,7 +471,13 @@ describe('testRealtimeKey', () => {
     };
     return { sockets, connect };
   }
-  const endpoint = { apiKey: 'sk-x', url: 'wss://example.test/realtime', model: 'm1' };
+  const endpoint = {
+    provider: 'dashscope',
+    apiKey: 'sk-x',
+    url: 'wss://example.test/realtime',
+    model: 'm1',
+  } as const;
+  const lynxce = { ...endpoint, provider: 'lynxce' } as const;
 
   it('passes once the session is accepted, without sending audio', async () => {
     const { sockets, connect } = connector();
@@ -483,6 +494,18 @@ describe('testRealtimeKey', () => {
     const result = testRealtimeKey(endpoint, connect);
     sockets[0].handlers.onError('Received bad response code from server: 403.');
     await expect(result).resolves.toBe('VOICE_CALL_KEY_INVALID');
+  });
+
+  it('names a refused Lynxce key and a relay out of credits', async () => {
+    const refused = connector();
+    const invalid = testRealtimeKey(lynxce, refused.connect);
+    refused.sockets[0].handlers.onError('Received bad response code from server: 401.');
+    await expect(invalid).resolves.toBe('LYNXCE_KEY_INVALID');
+
+    const broke = connector();
+    const credits = testRealtimeKey(lynxce, broke.connect);
+    broke.sockets[0].handlers.onClose(4402);
+    await expect(credits).resolves.toBe('LYNXCE_NO_CREDITS');
   });
 });
 
