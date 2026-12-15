@@ -1,0 +1,82 @@
+# Build an unsigned HarmonyOS HAP without cutting a release tag.
+# Same toolchain as the Release workflow's build-harmony job.
+name: HarmonyOS
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/harmony.yml'
+      - '.github/workflows/release.yml'
+      - 'scripts/build-harmony-hap.sh'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'app.json'
+      - 'app.config.js'
+      - 'plugins/**'
+
+concurrency:
+  group: harmony-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-harmony:
+    name: HarmonyOS HAP
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install system deps
+        run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev
+
+      - name: Setup HarmonyOS CLI tools
+        uses: ErBWs/setup-ohos@v2
+        with:
+          version: 6.1.1.280
+          cache: true
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Cache ohpm modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.ohpm
+            harmony/oh_modules
+          key: ohpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        env:
+          HUSKY: '0'
+
+      - name: Build HarmonyOS HAP
+        env:
+          EXPO_HARMONY_VERSION_CODE: ${{ github.run_number }}
+          DEVECO_SDK_HOME: ${{ env.HOS_SDK_HOME }}
+        run: bash ./scripts/build-harmony-hap.sh
+
+      - name: Upload unsigned HAP
+        uses: actions/upload-artifact@v4
+        with:
+          name: harmony-unsigned-hap
+          path: dist/*.hap
+          retention-days: 7
