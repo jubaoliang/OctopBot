@@ -596,25 +596,25 @@ export function AppDrawer({
             </IconButton>
           </View>
         </Animated.View>
-
-        <TextPrompt
-          visible={renameOpen}
-          title={strings.drawer.renameTitle}
-          // An untitled thread starts empty rather than with the placeholder.
-          defaultValue={renameTarget?.thread.title ?? ''}
-          placeholder={renameTarget?.thread.title || strings.chat.newThread}
-          submitLabel={strings.drawer.renameSave}
-          cancelLabel={strings.common.cancel}
-          dismissLabel={strings.a11y.closeSheet}
-          onSubmit={next => {
-            if (renameTarget && next !== renameTarget.thread.title) {
-              onThreadRename(renameTarget.group, renameTarget.thread, next);
-            }
-          }}
-          onClose={() => setRenameOpen(false)}
-          testID="thread-rename"
-        />
       </GestureDetector>
+
+      <TextPrompt
+        visible={renameOpen}
+        title={strings.drawer.renameTitle}
+        // An untitled thread starts empty rather than with the placeholder.
+        defaultValue={renameTarget?.thread.title ?? ''}
+        placeholder={renameTarget?.thread.title || strings.chat.newThread}
+        submitLabel={strings.drawer.renameSave}
+        cancelLabel={strings.common.cancel}
+        dismissLabel={strings.a11y.closeSheet}
+        onSubmit={next => {
+          if (renameTarget && next !== renameTarget.thread.title) {
+            onThreadRename(renameTarget.group, renameTarget.thread, next);
+          }
+        }}
+        onClose={() => setRenameOpen(false)}
+        testID="thread-rename"
+      />
     </View>
   );
 }
