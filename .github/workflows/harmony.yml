@@ -71,6 +71,7 @@ jobs:
       - name: Build HarmonyOS HAP
         env:
           EXPO_HARMONY_VERSION_CODE: ${{ github.run_number }}
+          EXPO_HARMONY_HVIGOR_BUILD_TIMEOUT_MS: 2700000
           DEVECO_SDK_HOME: ${{ env.HOS_SDK_HOME }}
         run: bash ./scripts/build-harmony-hap.sh
 
