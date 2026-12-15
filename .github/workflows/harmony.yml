@@ -37,7 +37,7 @@ jobs:
       - name: Setup HarmonyOS CLI tools
         uses: ErBWs/setup-ohos@v2
         with:
-          version: 6.1.1.280
+          version: 26.0.1.450
           cache: true
 
       - name: Setup JDK 17
