@@ -1,7 +1,7 @@
 # Release: a `v*` tag is the publish button.
 # Tag push → gates → create Draft Release → Android APK, iOS IPA (signed if Apple
 # secrets are set, else unsigned fallback), and HarmonyOS HAP (unsigned unless
-# signing secrets are set) in parallel → generate SHA256SUMS.txt & finalize notes →
+# signing secrets are set) in parallel → finalize notes →
 # upload to COS at octopbot/release/<version>/ → promote Draft to Published.
 #
 # Android signing secrets (required):
@@ -371,13 +371,13 @@ jobs:
           gh release upload "$TAG" "$HAP" --clobber
 
   finalize-release:
-    name: Generate checksums & release notes
+    name: Finalize release notes
     needs: [build-android, attach-ios, build-harmony]
     if: always() && needs.build-android.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Download draft assets, write SHA256SUMS.txt, update notes
+      - name: Download draft assets and update notes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
@@ -393,25 +393,17 @@ jobs:
             --pattern 'octopbot-*-harmony*.hap' \
             --clobber
 
-          (
-            cd "$RUNNER_TEMP/assets"
-            LC_ALL=C ls -1 | xargs sha256sum > "$RUNNER_TEMP/SHA256SUMS.txt"
-          )
-          cat "$RUNNER_TEMP/SHA256SUMS.txt"
-          gh release upload "$TAG" "$RUNNER_TEMP/SHA256SUMS.txt" --clobber
-
           gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
             -f tag_name="$TAG" --jq .body > "$RUNNER_TEMP/notes.md"
           {
             echo
             echo "## Assets"
             echo
-            while read -r sum name; do
+            find "$RUNNER_TEMP/assets" -maxdepth 1 -type f -print | LC_ALL=C sort | while read -r path; do
+              name="$(basename "$path")"
               echo "- \`${name}\`"
-              echo "  - SHA-256: \`${sum}\`"
               echo "  - COS: \`octopbot/release/${VER}/${name}\` (public-read; full URL is in the upload job log)"
-            done < "$RUNNER_TEMP/SHA256SUMS.txt"
-            echo "- \`SHA256SUMS.txt\` — verify with \`sha256sum -c SHA256SUMS.txt\`"
+            done
             echo
             echo "Android install: \`adb install -r octopbot-${VER}-android.apk\`"
           } >> "$RUNNER_TEMP/notes.md"
@@ -424,7 +416,7 @@ jobs:
     uses: ./.github/workflows/upload-release-cos.yml
     with:
       tag: ${{ github.ref_name }}
-      patterns: 'octopbot-*-android.apk,octopbot-*-ios*.ipa,octopbot-*-harmony*.hap,SHA256SUMS.txt'
+      patterns: 'octopbot-*-android.apk,octopbot-*-ios*.ipa,octopbot-*-harmony*.hap'
     secrets:
       RELEASE_COS_SECRET_ID: ${{ secrets.RELEASE_COS_SECRET_ID }}
       RELEASE_COS_SECRET_KEY: ${{ secrets.RELEASE_COS_SECRET_KEY }}
