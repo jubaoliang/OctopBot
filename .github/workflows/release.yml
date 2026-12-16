@@ -126,12 +126,34 @@ jobs:
     with:
       artifact_name: android-release-${{ github.ref_name }}
       artifact_retention_days: 30
-      upload_to_release: true
     secrets:
       ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
       ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+
+  attach-android:
+    name: Attach Android APK to the GitHub Release
+    needs: [create-draft, build-android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download APK
+        uses: actions/download-artifact@v8
+        with:
+          name: android-release-${{ github.ref_name }}
+          path: dist
+
+      - name: Upload APK to draft Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          APK="$(find dist -name '*.apk' | head -n 1)"
+          test -f "$APK"
+          DEST="dist/octopbot-${TAG#v}-android.apk"
+          mv "$APK" "$DEST"
+          gh release upload "$TAG" "$DEST" --clobber
 
   build-ios:
     name: iOS IPA
@@ -257,8 +279,8 @@ jobs:
 
   finalize-release:
     name: Finalize release notes
-    needs: [build-android, attach-ios, build-harmony]
-    if: always() && needs.build-android.result == 'success'
+    needs: [attach-android, attach-ios, build-harmony]
+    if: always() && needs.attach-android.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

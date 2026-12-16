@@ -38,7 +38,6 @@ jobs:
     with:
       artifact_name: android-apk
       artifact_retention_days: 7
-      upload_to_release: false
     secrets:
       ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}

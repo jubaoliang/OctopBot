@@ -15,11 +15,6 @@ on:
         description: How long to keep the APK artifact
         required: true
         type: number
-      upload_to_release:
-        description: Upload the APK onto the draft Release for this tag
-        required: false
-        type: boolean
-        default: false
     secrets:
       ANDROID_KEYSTORE_BASE64:
         required: true
@@ -30,10 +25,8 @@ on:
       ANDROID_KEY_PASSWORD:
         required: true
 
-# write is required only when upload_to_release is true. A caller that grants
-# contents:read (pull requests) still builds; it just cannot upload.
 permissions:
-  contents: write
+  contents: read
 
 env:
   VERSION_CODE_BASE: 0
@@ -136,8 +129,6 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
 
       - name: Verify APK signature
-        env:
-          UPLOAD_TO_RELEASE: ${{ inputs.upload_to_release }}
         run: |
           APK=android/app/build/outputs/apk/release/app-release.apk
           test -f "$APK"
@@ -147,13 +138,8 @@ jobs:
             echo "::error::APK is signed with the debug key — refusing to publish it"
             exit 1
           fi
-          if [ "$UPLOAD_TO_RELEASE" = "true" ]; then
-            OUT="$RUNNER_TEMP/octopbot-${GITHUB_REF_NAME#v}-android.apk"
-          else
-            OUT="$RUNNER_TEMP/octopbot-android.apk"
-          fi
-          cp "$APK" "$OUT"
-          echo "APK=$OUT" >> "$GITHUB_ENV"
+          cp "$APK" "$RUNNER_TEMP/octopbot-android.apk"
+          echo "APK=$RUNNER_TEMP/octopbot-android.apk" >> "$GITHUB_ENV"
 
       - name: Job summary
         run: |
@@ -169,12 +155,5 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: ${{ inputs.artifact_name }}
-          path: ${{ runner.temp }}/*.apk
+          path: ${{ runner.temp }}/octopbot-android.apk
           retention-days: ${{ inputs.artifact_retention_days }}
-
-      - name: Upload APK to draft Release
-        if: inputs.upload_to_release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
-        run: gh release upload "$TAG" "$APK" --clobber
