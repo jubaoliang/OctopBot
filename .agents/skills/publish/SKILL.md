@@ -329,19 +329,16 @@ E2E 不跑，也不要问。最终汇报写明「本次未跑 E2E」。
    ```
    Tag matches version, gates pass
      └─ Create draft Release
-          ├─ Android release APK
-          │    └─ Attach Android APK to the GitHub Release
-          ├─ iOS IPA / Build IPA
-          │    └─ Attach iOS IPA to the GitHub Release
-          └─ HarmonyOS HAP
-   Finalize release notes          # needs Attach Android、Attach iOS、Harmony
-     └─ Upload release assets to COS / Upload vA.B.C
-          └─ Publish GitHub Release
+          └─ Native builds (Android APK ∥ iOS IPA ∥ HarmonyOS HAP)
+               └─ Attach assets to draft Release
+                    └─ Finalize release notes
+                         └─ Upload release assets to COS / Upload vA.B.C
+                              └─ Publish GitHub Release
    ```
 
-   Android、iOS、Harmony 都等草稿建好才开始编译，三者同一阶段。APK 和 IPA 编完后分别由 `Attach Android APK`、`Attach iOS IPA` 上传；HAP 在构建 job 里上传。三个上传都落在草稿上之后，`Finalize release notes` 才下载资产并改 notes。COS 的 pattern 是 `octopbot-*-android.apk,octopbot-*-ios*.ipa,octopbot-*-harmony*.hap`。COS 成功后才把草稿改成已发布。不上传 `SHA256SUMS.txt`。
+   `Native builds`（`native-build.yml`）在草稿建好后并行编 APK、IPA、HAP；全部完成后 `Attach assets to draft Release` 统一上传到草稿；然后 `Finalize release notes` 改 notes，COS 上传（pattern 为 `octopbot-*-android.apk,octopbot-*-ios*.ipa,octopbot-*-harmony*.hap`），最后 `Publish GitHub Release` 把草稿改成已发布。不上传 `SHA256SUMS.txt`。
 
-   `Finalize release notes` 的条件是 Attach Android 成功（`if: always() && needs.attach-android.result == 'success'`），但下载步骤要求三条文件名 pattern 各至少命中一个文件。IPA 或 HAP 没传上时，这一步失败，COS 和发布都不会跑，草稿留着。不要把只有 APK 的草稿当成已发布。
+   三个原生构建任一失败时，后续的上传、改 notes、COS 和发布都不会跑，草稿留着。不要把缺资产的草稿当成已发布。
 
    同一个 tag 的运行排队，不会取消正在跑的那次。时限：verify 20 分钟，建草稿 10 分钟，Android 与 iOS 各 60 分钟，Harmony 90 分钟，改 notes 15 分钟，COS 120 分钟，发布 10 分钟。首次要下 NDK、Harmony CLI（setup-ohos）和 iOS 依赖，Harmony 那一档往往最久。
 
