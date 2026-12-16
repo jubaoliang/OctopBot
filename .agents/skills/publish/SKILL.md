@@ -80,7 +80,7 @@ done
 /publish 1.0.0-alpha.2
 ```
 
-版本号可省略：按当前版本推断（`1.0.0-alpha.N` → `1.0.0-alpha.N+1`），在步骤 1 一并确认。
+版本号可省略：按当前版本推断（`1.0.0-alpha.N` → `1.0.0-alpha.N+1`），写进步骤 1 的确认块后直接继续，不要提问。
 
 ## 发布流程
 
@@ -150,11 +150,9 @@ iOS:                             签名 IPA / unsigned IPA（按上面四个 sec
 Harmony:                         签名 HAP / unsigned HAP（按 HARMONY_SIGNING_CONFIG_JSON）
 构建:                            tag → 草稿 Release → APK ∥ IPA ∥ HAP → 说明 → COS octopbot/release/A.B.C/ → 发布草稿
 开源许可清单:                     依赖有变更则需 pnpm run licenses
-
-确认发布 X.Y.Z → A.B.C？[y/N]
 ```
 
-用户未输入 `y` 立即中止。
+展示确认块后直接进入步骤 2。不要提问，不要等 `y`。预检失败仍中止。
 
 ### 步骤 2 — 切出 chore 分支
 
@@ -218,15 +216,7 @@ pnpm run typecheck
 pnpm test --ci --coverage=false
 ```
 
-E2E 可选，不跑要如实记录：
-
-```
-Maestro 需要模拟器 + 真实 Octop 实例（Android 是基线）。
-现在跑 .maestro/smoke.yaml + .maestro/chat-round-trip.yaml？[y/N]
-```
-
-- `y` → `maestro test .maestro/smoke.yaml .maestro/chat-round-trip.yaml`，失败即中止。
-- `n` → 在最终汇报里写明"本次未跑 E2E"。
+E2E 不跑，也不要问。最终汇报写明「本次未跑 E2E」。
 
 ### 步骤 5 — 提交、推送、开 chore PR
 
@@ -274,7 +264,7 @@ Maestro 需要模拟器 + 真实 Octop 实例（Android 是基线）。
    ```bash
    gh pr checks {number} --watch        # 或 gh pr view {number} --json statusCheckRollup
    ```
-   `Lint, typecheck, test` 必须 pass；失败 → **中止**，不要合也不要在红的树上打 tag。
+   `Lint, typecheck, test` 必须 pass；失败 → **中止**，不要合也不要在红的树上打 tag。标题以 `chore(release)` 开头的 PR 还会编 Android、iOS、Harmony，其中任一步失败同样中止。
 
 ### 步骤 6 — 合入 develop（squash）
 
@@ -454,7 +444,7 @@ Maestro 需要模拟器 + 真实 Octop 实例（Android 是基线）。
 - 本地跑 Gradle、Xcode archive、hvigor 或 `eas build` 打正式包绕开 `{WORKFLOW_FILE}`——构建只有 Actions 一条路
 - 删掉 tag 重推同一个版本号来"重试"；代码类失败一律换新号
 - 分发 debug 签名 APK、仍是草稿的 Release，或把 `-unsigned` 的 IPA / HAP 说成商店签名包；也不分发本地 `prebuild` 出来的包
-- 跳过步骤 1 的版本确认、步骤 6 的合入确认
+- 跳过步骤 1 的预检、步骤 6 的合入确认
 - 任何步骤失败后继续往下（分支清理与 workflow 失败处理除外）
 - 在 `develop` 之外的 commit 上打发版 tag
 

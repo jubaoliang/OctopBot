@@ -29,11 +29,11 @@ permissions:
 jobs:
   build-ios:
     name: iOS IPA
-    # PR builds are only for version bumps. Other PRs that touch app.json or
-    # the release workflow skip this job. Tag pushes still build via release.yml.
+    # Any PR whose title starts with chore(release) builds. Other PRs skip.
+    # Tag pushes still build via release.yml.
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      startsWith(github.event.pull_request.title, 'chore(release): 1.0.0-alpha.')
+      startsWith(github.event.pull_request.title, 'chore(release)')
     uses: ./.github/workflows/ios-build.yml
     with:
       artifact_name: ios-ipa
