@@ -6,7 +6,6 @@ import {
   useCallback,
   useEffect,
   useMemo,
-  useReducer,
   useRef,
   useState,
   type ComponentRef,
@@ -107,14 +106,13 @@ import {
 import { stepsFromHistory, type ProcessStep } from '@/core/chat/process-steps';
 import {
   endsStopWait,
-  initialChatTurnState,
-  reduceChatTurn,
   type ChatTurn,
   type HitlActionSpec,
   type HitlCallView,
   type HitlCardQuestion,
   type HitlDecisionType,
 } from '@/core/chat/turn-reducer';
+import { createChatTurnStore, useChatTurnStore } from '@/store/chat-turn-store';
 import { liveThreadActivity, type ThreadActivity } from '@/core/chat/thread-activity';
 import { speakableText } from '@/core/speech/speakable-text';
 import {
@@ -332,7 +330,9 @@ export default function ThreadScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [handoff]);
 
-  const [chat, dispatch] = useReducer(reduceChatTurn, undefined, initialChatTurnState);
+  const [chatStore] = useState(createChatTurnStore);
+  const dispatch = useChatTurnStore(chatStore, s => s.dispatch);
+  const chat = useChatTurnStore(chatStore, s => s);
   const [viewerImage, setViewerImage] = useState<BubbleImage | null>(null);
   // Unsent composer text is kept per conversation once the thread has an id.
   const draftThreadId = existingThreadId ?? chat.threadId;
@@ -404,7 +404,7 @@ export default function ThreadScreen() {
       });
       playReplyHaptic('attention');
     }
-  }, [deviceQueue, chat.threadId, chat.hitl, playReplyHaptic]);
+  }, [deviceQueue, chat.threadId, chat.hitl, playReplyHaptic, dispatch]);
   // While focused, this thread's calls wait for its inline card, so the app
   // banner stays hidden for all of them — the route's id counts before the
   // history load confirms it, so the banner does not flash on open.
@@ -742,7 +742,7 @@ export default function ThreadScreen() {
       pendingTokensRef.current = '';
       dispatch({ type: 'flushTokens', delta, at: Date.now() });
     }
-  }, []);
+  }, [dispatch]);
 
   // Flush cadence while the screen is mounted.
   useEffect(() => {
@@ -910,7 +910,7 @@ export default function ThreadScreen() {
         receivedAt: Date.now(),
       });
     },
-    [flushTokens, notifyReply, agentId, playReplyHaptic, refreshRuntime, navigation],
+    [flushTokens, notifyReply, agentId, playReplyHaptic, refreshRuntime, navigation, dispatch],
   );
 
   // httpClient flows through a ref: identity changes (logout, URL switch)
