@@ -6,7 +6,9 @@ import type { ServerFrame } from './types';
 import { decodeUtf8, Utf8StreamDecoder } from './utf8';
 
 export type HitlDecision =
-  { type: 'approve' } | { type: 'reject'; message?: string } | { type: 'respond'; message: string };
+  | { type: 'approve' }
+  | { type: 'reject'; message?: string }
+  | { type: 'respond'; message: string };
 
 export interface HitlResumeBody {
   thread_id: string;

@@ -136,7 +136,7 @@ export interface AgentStatus {
 export interface ThreadSummary {
   thread_id: string;
   title: string | null;
-/** Epoch seconds (integer) on stock Octop; 0 until first turn. ISO strings from older payloads tolerated. */
+  /** Epoch seconds (integer) on stock Octop; 0 until first turn. ISO strings from older payloads tolerated. */
   last_active: string | number | null;
   /** Epoch seconds (integer) on stock Octop. */
   created_at: string | number | null;

@@ -4,7 +4,14 @@
  * Strips author/email/url fields — no personal metadata in the artifact.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -105,9 +112,7 @@ function walk(deps, seen, out) {
       // where `.pnpm/` is never materialised — trust that path only when its
       // package.json exists, otherwise resolve through the hoisted tree.
       const pkgDir =
-        typeof node.path === 'string' &&
-        node.path &&
-        existsSync(join(node.path, 'package.json'))
+        typeof node.path === 'string' && node.path && existsSync(join(node.path, 'package.json'))
           ? node.path
           : resolvePkgDir(name, version || undefined);
       let license = 'UNKNOWN';

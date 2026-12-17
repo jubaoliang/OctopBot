@@ -1,0 +1,40 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "src/app/**/*.{ts,tsx}",
+    "src/platform/**/*.{ts,tsx}",
+    "plugins/**/*.{ts,js}",
+    "scripts/**/*.{js,mjs,ts}",
+    "src/store/index.ts"
+  ],
+  "project": ["src/**/*.{ts,tsx}", "plugins/**/*.{ts,js}", "scripts/**/*.{js,mjs,ts}"],
+  "ignore": ["src/test/**"],
+  "ignoreDependencies": [
+    "@babel/core",
+    "@expo-google-fonts/space-mono",
+    "@expo-harmony/*",
+    "@react-native-oh/*",
+    "@react-native-ohos/*",
+    "@react-native/metro-config",
+    "hermes-compiler",
+    "metro",
+    "metro-config",
+    "expo-blur",
+    "expo-device",
+    "react-native-svg-transformer",
+    "commitizen",
+    "cz-conventional-changelog",
+    "markdown-it",
+    "@types/markdown-it",
+    "sf-symbols-typescript"
+  ],
+  "ignoreBinaries": ["expo-harmony"],
+  "include": [
+    "dependencies",
+    "devDependencies",
+    "optionalPeerDependencies",
+    "unlisted",
+    "binaries",
+    "unresolved"
+  ]
+}

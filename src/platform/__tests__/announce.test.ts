@@ -2,11 +2,10 @@ import { AccessibilityInfo } from 'react-native';
 
 import { announce } from '../announce';
 
-jest.mock('react-native', () => ({
-  AccessibilityInfo: { announceForAccessibilityWithOptions: jest.fn() },
-}));
-
-const announceMock = AccessibilityInfo.announceForAccessibilityWithOptions as jest.Mock;
+const announceMock = AccessibilityInfo.announceForAccessibilityWithOptions as unknown as {
+  mockClear: () => void;
+  mock: { calls: unknown[] };
+};
 
 describe('announce', () => {
   beforeEach(() => {

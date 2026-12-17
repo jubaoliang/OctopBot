@@ -1,0 +1,115 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["unicorn", "typescript", "oxc", "react"],
+  "categories": {},
+  "rules": {
+    "eqeqeq": ["error", "smart"],
+    "prefer-const": "error",
+    "no-console": "warn",
+    "typescript/no-unused-vars": [
+      "error",
+      { "argsIgnorePattern": "^_", "varsIgnorePattern": "^_" }
+    ],
+    "react/rules-of-hooks": "error",
+    "react/exhaustive-deps": "warn",
+    "max-lines": ["error", { "max": 800, "skipBlankLines": true, "skipComments": true }]
+  },
+  "overrides": [
+    {
+      "files": [
+        "src/components/**/*.{ts,tsx}",
+        "src/features/**/*.{ts,tsx}",
+        "src/core/**/*.{ts,tsx}",
+        "src/platform/**/*.{ts,tsx}",
+        "src/store/**/*.{ts,tsx}",
+        "src/theme/**/*.{ts,tsx}",
+        "src/utils/**/*.{ts,tsx}",
+        "src/i18n/**/*.{ts,tsx}",
+        "src/legal/**/*.{ts,tsx}"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@/app", "@/app/*", "@/app/**"],
+                "message": "Do not import expo-router route modules outside src/app/. Put shared helpers in src/features, src/core, or src/utils instead."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/core/**/*.{ts,tsx}"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "react-native",
+                "message": "src/core must stay pure TypeScript — use src/platform wrappers for native APIs."
+              },
+              {
+                "name": "expo",
+                "message": "src/core must stay pure TypeScript — use src/platform wrappers for Expo APIs."
+              }
+            ],
+            "patterns": [
+              {
+                "group": ["react-native/*", "expo-*", "@expo/*", "expo/*"],
+                "message": "src/core must stay pure TypeScript — use src/platform wrappers for native APIs."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      // Known large product surfaces — warn only until they can be split.
+      "files": [
+        "src/app/**/*.{ts,tsx}",
+        "src/features/VoiceCallScreen.tsx",
+        "src/features/LoginScreen.tsx",
+        "src/core/chat/turn-reducer.ts",
+        "src/components/AppDrawer.tsx",
+        "src/core/voice-call/engine.ts"
+      ],
+      "rules": {
+        "max-lines": ["warn", { "max": 800, "skipBlankLines": true, "skipComments": true }]
+      }
+    },
+    {
+      "files": ["**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts", "**/*.spec.tsx"],
+      "rules": {
+        "max-lines": "off"
+      }
+    },
+    {
+      "files": ["**/i18n/strings.ts"],
+      "rules": {
+        "max-lines": "off"
+      }
+    },
+    {
+      "files": ["scripts/**/*.{js,mjs,cjs,ts}"],
+      "rules": {
+        "no-console": "off",
+        "max-lines": "off"
+      }
+    }
+  ],
+  "ignorePatterns": [
+    "dist/**",
+    ".expo/**",
+    "coverage/**",
+    "node_modules/**",
+    "harmony/**",
+    "ios/**",
+    "android/**",
+    ".agents/**",
+    "src/legal/licenses.json"
+  ]
+}

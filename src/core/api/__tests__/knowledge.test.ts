@@ -1,5 +1,5 @@
 import { CronApi, KnowledgeApi, PREVIEW_TIMEOUT_MS } from '../knowledge';
-import { OctopApiError } from "../errors";
+import { OctopApiError } from '../errors';
 import type { HttpClient } from '../http';
 
 function fakeHttp() {

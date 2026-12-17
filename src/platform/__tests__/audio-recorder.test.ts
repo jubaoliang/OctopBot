@@ -47,16 +47,11 @@ jest.mock('expo-audio/build/AudioModule', () => ({
 }));
 
 /** Loads the recorder as it initialises on one platform (the backend is picked at load). */
-function loadFor(os: 'ios' | 'android'): RecorderModule {
-  let loaded: RecorderModule | undefined;
-  jest.isolateModules(() => {
-    jest.doMock('react-native', () => ({ Platform: { OS: os } }));
-    loaded = jest.requireActual<RecorderModule>('../audio-recorder');
-  });
-  if (!loaded) {
-    throw new Error('recorder module did not load');
-  }
-  return loaded;
+async function loadFor(os: 'ios' | 'android'): Promise<RecorderModule> {
+  vi.resetModules();
+  const rn = await import('react-native');
+  rn.Platform.OS = os;
+  return (await import('../audio-recorder')) as RecorderModule;
 }
 
 function granted(value: boolean) {
@@ -78,7 +73,11 @@ beforeEach(() => {
 });
 
 describe('normalizeFileUri', () => {
-  const { normalizeFileUri } = loadFor('android');
+  let normalizeFileUri: RecorderModule['normalizeFileUri'];
+
+  beforeAll(async () => {
+    ({ normalizeFileUri } = await loadFor('android'));
+  });
 
   it('expands Android single-slash file URLs', () => {
     expect(normalizeFileUri('file:/data/user/0/app/cache/a.wav')).toBe(
@@ -92,12 +91,20 @@ describe('normalizeFileUri', () => {
 });
 
 describe('Android: PCM stream into a WAV file', () => {
-  const recorderModule = loadFor('android');
-  const { createAudioRecorder, STT_MIME_TYPE, STT_SAMPLE_RATE } = recorderModule;
+  let recorderModule: RecorderModule;
+  let createAudioRecorder: RecorderModule['createAudioRecorder'];
+  let STT_MIME_TYPE: RecorderModule['STT_MIME_TYPE'];
+  let STT_SAMPLE_RATE: RecorderModule['STT_SAMPLE_RATE'];
+
+  beforeAll(async () => {
+    recorderModule = await loadFor('android');
+    ({ createAudioRecorder, STT_MIME_TYPE, STT_SAMPLE_RATE } = recorderModule);
+  });
 
   function fakeStream(chunks: ArrayBuffer[] = [new Uint8Array(32_000).buffer]) {
     let bufferListener:
-      ((buf: { data: ArrayBuffer; sampleRate: number; channels: number }) => void) | null = null;
+      | ((buf: { data: ArrayBuffer; sampleRate: number; channels: number }) => void)
+      | null = null;
     const stream = {
       addListener: jest.fn(
         (
@@ -212,8 +219,14 @@ describe('Android: PCM stream into a WAV file', () => {
 });
 
 describe('iOS: AVAudioRecorder writing linear PCM WAV', () => {
-  const recorderModule = loadFor('ios');
-  const { createAudioRecorder, STT_MIME_TYPE } = recorderModule;
+  let recorderModule: RecorderModule;
+  let createAudioRecorder: RecorderModule['createAudioRecorder'];
+  let STT_MIME_TYPE: RecorderModule['STT_MIME_TYPE'];
+
+  beforeAll(async () => {
+    recorderModule = await loadFor('ios');
+    ({ createAudioRecorder, STT_MIME_TYPE } = recorderModule);
+  });
 
   function fakeRecorder(uri: string | null = 'file:///tmp/ExpoAudio/recording.wav') {
     const recorder = {

@@ -68,7 +68,6 @@ describe('ThreadsApi request shapes', () => {
       '/api/agents/bridge%3Ac1%3Amain/threads/t1/history',
     ]);
   });
-
 });
 
 describe('composeUserTurn', () => {
