@@ -1,5 +1,5 @@
-import { useMemo, type ReactNode } from 'react';
-import { StyleSheet, Text } from 'react-native';
+import { Children, cloneElement, isValidElement, useMemo, type ReactNode } from 'react';
+import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import Markdown, { MarkdownIt } from 'react-native-markdown-display';
 
 import { CodeFence, InlineCode } from '@/components/MarkdownCode';
@@ -51,7 +51,8 @@ export function MarkdownDocument({ text, format }: { text: string; format: 'mark
         borderLeftWidth: 3,
         borderRadius: radius.chip,
         paddingHorizontal: 12,
-        paddingVertical: 6,
+        paddingVertical: 8,
+        marginBottom: 12,
       },
       blockquote_text: { color: tokens.textSecondary },
       heading1: { color: tokens.textPrimary, ...typeScale.title2, marginTop: 18, marginBottom: 8 },
@@ -62,7 +63,8 @@ export function MarkdownDocument({ text, format }: { text: string; format: 'mark
         marginTop: 12,
         marginBottom: 6,
       },
-      hr: { backgroundColor: tokens.borderSubtle, height: 1 },
+      // The block above already opens a gap; the next paragraph has no top margin.
+      hr: { backgroundColor: tokens.borderSubtle, height: 1, marginBottom: 12 },
       // Same table anatomy as chat: cells size to content and MarkdownTable
       // scrolls sideways when the grid is wider than the screen.
       table: {
@@ -124,6 +126,18 @@ export function MarkdownDocument({ text, format }: { text: string; format: 'mark
           {node.content}
         </Text>
       ),
+      blockquote: (node, children, _parent, styles) => {
+        const count = Children.count(children);
+        return (
+          <View key={node.key} style={styles._VIEW_SAFE_blockquote}>
+            {Children.map(children, (child, index) =>
+              index === count - 1 && isValidElement<{ style?: StyleProp<ViewStyle> }>(child)
+                ? cloneElement(child, { style: [child.props.style, { marginBottom: 0 }] })
+                : child,
+            )}
+          </View>
+        );
+      },
       table: (node, children, _parent, styles) => (
         <MarkdownTable key={node.key} style={styles._VIEW_SAFE_table}>
           {children}

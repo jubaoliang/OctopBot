@@ -219,6 +219,9 @@ const zh = {
       stopped: '已停止',
     },
     toolDuration: (ms: number) => {
+      if (ms < 100) {
+        return '< 0.1 秒';
+      }
       if (ms < 60_000) {
         return `${ms < 10_000 ? (ms / 1000).toFixed(1) : Math.round(ms / 1000)} 秒`;
       }
@@ -641,11 +644,19 @@ const zh = {
       malformed: '这不像一个 API Key，请检查是否完整复制',
       saveFailed: '没能保存，请重试',
       getKey: '获取千问 API Key',
+      replace: '更换 Key',
       remove: '移除 Key',
       removeConfirm: '移除千问 API Key？移除后这台设备无法通话，直到重新填写。',
       footer:
         'Key 只保存在这台设备的安全存储里，通话时直接发给千问实时语音服务，不经过 Octop 服务器。',
     },
+    generalSection: '通话设置',
+    sensitivity: '拾音灵敏度',
+    sensitivityLow: '低',
+    sensitivityMedium: '标准',
+    sensitivityHigh: '高',
+    sensitivityFooter:
+      '往左拖，旁边的人声和扬声器里放出来的声音更不容易被当成你在说话。下次通话生效。',
     greeting: '接通后专家先打招呼',
     greetingFooter: '电话接通后专家先开口。',
     outputDefault: '默认声音输出',
@@ -1314,6 +1325,9 @@ const en: Dict = {
       stopped: 'Stopped',
     },
     toolDuration: (ms: number) => {
+      if (ms < 100) {
+        return '< 0.1 s';
+      }
       if (ms < 60_000) {
         return `${ms < 10_000 ? (ms / 1000).toFixed(1) : Math.round(ms / 1000)} s`;
       }
@@ -1759,11 +1773,19 @@ const en: Dict = {
       malformed: "This doesn't look like an API key. Check that you copied all of it.",
       saveFailed: "Couldn't save. Try again.",
       getKey: 'Get a Qwen API key',
+      replace: 'Replace key',
       remove: 'Remove key',
       removeConfirm: 'Remove the Qwen API key? This device cannot call until you add one again.',
       footer:
         'The key stays in this device’s secure storage and goes straight to the Qwen realtime service during a call; it never passes through your Octop server.',
     },
+    generalSection: 'Call',
+    sensitivity: 'Mic sensitivity',
+    sensitivityLow: 'Low',
+    sensitivityMedium: 'Standard',
+    sensitivityHigh: 'High',
+    sensitivityFooter:
+      'Drag left so nearby voices, and the call playing from the speaker, are less likely to be heard as you. Applies to the next call.',
     greeting: 'Expert greets you first',
     greetingFooter: 'The expert says hello as soon as the call connects.',
     outputDefault: 'Default output',
