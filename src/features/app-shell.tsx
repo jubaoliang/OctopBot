@@ -596,6 +596,10 @@ export function AppShellProvider({ children }: { children: ReactNode }) {
           router.push('/connect');
           return;
         }
+        if (route === 'remote-desktop') {
+          router.push('/remote-desktop');
+          return;
+        }
         router.push('/settings');
       },
       loadGroupThreads,

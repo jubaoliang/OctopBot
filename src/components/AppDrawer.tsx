@@ -29,6 +29,7 @@ import {
   BookOpen,
   Clock,
   MessagesSquare,
+  Monitor,
   Search,
   Settings,
   Users,
@@ -146,7 +147,8 @@ export interface DrawerTaskGroup {
 
 /** The Today surface is removed until the server grows the APIs it needs
  *  (no entry anywhere; git history has the screen and digest). */
-export type DrawerRoute = DrawerSection | 'knowledge' | 'usage' | 'settings' | 'connect';
+export type DrawerRoute =
+  DrawerSection | 'knowledge' | 'usage' | 'settings' | 'connect' | 'remote-desktop';
 
 interface AppDrawerProps {
   /** Requested state; the drawer animates toward it. */
@@ -170,6 +172,8 @@ interface AppDrawerProps {
   onThreadPin: (group: DrawerTaskGroup, thread: DrawerThread) => void;
   onThreadRename: (group: DrawerTaskGroup, thread: DrawerThread, title: string) => void;
   onThreadDelete: (group: DrawerTaskGroup, thread: DrawerThread) => void;
+  /** Host remote desktop — only for admins / the `desktop` permission. */
+  showRemoteDesktop?: boolean;
 }
 
 /** Leftward drag (pt) past which a release closes the drawer. */
@@ -213,6 +217,7 @@ export function AppDrawer({
   onThreadPin,
   onThreadRename,
   onThreadDelete,
+  showRemoteDesktop = false,
 }: AppDrawerProps) {
   const t = useTokens();
   const { t: strings } = useI18n();
@@ -429,6 +434,14 @@ export function AppDrawer({
               testID="drawer-connect"
               onPress={() => onNavigate('connect')}
             />
+            {showRemoteDesktop ? (
+              <NavRow
+                icon={<Monitor size={20} color={t.textBody} />}
+                label={strings.drawer.remoteDesktop}
+                testID="drawer-remote-desktop"
+                onPress={() => onNavigate('remote-desktop')}
+              />
+            ) : null}
             <NavRow
               icon={<MenuTokens width={20} height={20} color={t.textBody} />}
               label={strings.drawer.tokens}

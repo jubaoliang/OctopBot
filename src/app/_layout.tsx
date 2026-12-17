@@ -18,6 +18,7 @@ import { AppDrawer } from '@/components/AppDrawer';
 import { drawerSection } from '@/utils/drawer-section';
 import { LaunchSplash } from '@/components/LaunchSplash';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { canUseRemoteDesktop } from '@/core/desktop/access';
 import { AuthProvider, useAuth } from '@/features/auth';
 import { LoginScreen } from '@/features/LoginScreen';
 import { AppShellProvider, useAppShell } from '@/features/app-shell';
@@ -205,6 +206,7 @@ function RootNavigator() {
                 onThreadPin={pinThread}
                 onThreadRename={renameThread}
                 onThreadDelete={deleteThread}
+                showRemoteDesktop={canUseRemoteDesktop(user)}
               />
             ) : null}
           </Animated.View>
