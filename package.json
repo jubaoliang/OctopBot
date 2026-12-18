@@ -157,6 +157,13 @@
     }
   },
   "pnpm": {
+    "packageExtensions": {
+      "markdown-it@10": {
+        "dependencies": {
+          "punycode": "^2.3.1"
+        }
+      }
+    },
     "overrides": {
       "@expo/dom-webview": "57.0.1",
       "@expo/log-box": "57.0.5",
