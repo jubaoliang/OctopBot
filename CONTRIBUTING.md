@@ -16,8 +16,11 @@ Requires Node.js 22 and [pnpm](https://pnpm.io) ≥ 10 — `package.json` pins t
 pnpm install
 pnpm run ios        # or: pnpm run android — first run compiles the native project
 pnpm run lint
+pnpm run fmt:check
+pnpm run architecture:check
 pnpm run typecheck
 pnpm test
+pnpm run knip
 ```
 
 Native modules (speech, audio, image picker, glass, …) require a **dev client rebuild** after plugin / `app.json` changes (`npx expo run:ios` / `run:android`). Expo Go is not the E2E target.
@@ -31,7 +34,7 @@ For iOS local build/dev workflow, see [`docs/ios-local-dev.md`](docs/ios-local-d
 3. Pure TypeScript in `src/core/` — no `react-native` imports.
 4. UI strings go through i18n (`zh` + `en`); no hardcoded copy.
 5. Colors and type sizes come from theme tokens — no inline hex / magic pt sizes in screens.
-6. Run `pnpm run lint`, `pnpm run typecheck`, and `pnpm test` before you push. Features that change user journeys also need a Maestro flow under `.maestro/` (Android is the E2E baseline; see Testing in `AGENTS.md`).
+6. Run `pnpm run verify:pre-push` (or the individual lint / fmt / architecture / typecheck / test / knip steps) before you push. Features that change user journeys also need a Maestro flow under `.maestro/` (Android is the E2E baseline; see Testing in `AGENTS.md`).
 
 ## Commits
 
@@ -41,7 +44,7 @@ Conventional Commits only (commitlint + husky). Prefer interactive authoring:
 pnpm run commit
 ```
 
-`pre-commit` runs lint-staged (eslint --fix + prettier on staged files). Do not use `--no-verify`.
+`pre-commit` runs lint-staged (oxlint --fix + oxfmt on staged files). `pre-push` runs `pnpm run verify:pre-push`. Do not use `--no-verify`.
 
 ## App versioning
 

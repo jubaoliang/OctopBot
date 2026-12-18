@@ -213,7 +213,9 @@ export function filterModels(catalog: readonly ResolvedModel[], query: string): 
 
 /** What the chip says about thinking, or null when there is nothing to say. */
 export type ReasoningSummary =
-  { kind: 'always' } | { kind: 'effort'; effort: string } | { kind: 'mode'; mode: ReasoningMode };
+  | { kind: 'always' }
+  | { kind: 'effort'; effort: string }
+  | { kind: 'mode'; mode: ReasoningMode };
 
 export function reasoningSummary(
   choice: ModelChoice,

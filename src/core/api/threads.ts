@@ -150,7 +150,9 @@ export class ThreadsApi {
       params.set('offset', String(query.offset));
     }
     const qs = params.toString();
-    return this.http.get(`${agentPath(agentId)}/threads/${encodeURIComponent(threadId)}/history${qs ? `?${qs}` : ''}`);
+    return this.http.get(
+      `${agentPath(agentId)}/threads/${encodeURIComponent(threadId)}/history${qs ? `?${qs}` : ''}`,
+    );
   }
 
   update(agentId: string, threadId: string, patch: ThreadUpdate): Promise<ThreadSummary> {

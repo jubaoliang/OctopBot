@@ -95,7 +95,7 @@ jobs:
         run: pnpm run typecheck
 
       - name: Unit tests
-        run: pnpm test --ci --coverage=false
+        run: pnpm test
 
   create-draft:
     name: Create draft Release

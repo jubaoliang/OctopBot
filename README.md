@@ -65,7 +65,7 @@ pnpm run ios        # or: pnpm run android — first run compiles the native pro
 | Motion           | Reanimated 4 + worklets, Gesture Handler                                                 |
 | Native surface   | expo-glass-effect (iOS 26 Liquid Glass), expo-blur fallback, expo-secure-store           |
 | Backend contract | REST + WebSocket per [`docs/api-contract.md`](docs/api-contract.md) (server Octop 1.0.x) |
-| Tests            | Jest + jest-expo, Maestro E2E                                                            |
+| Tests            | Vitest, Maestro E2E                                                                      |
 | Quality gates    | ESLint (strict, type-checked), Prettier, commitlint + Conventional Commits               |
 
 ## 🧪 Testing
