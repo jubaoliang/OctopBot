@@ -47,7 +47,6 @@ describe('AgentsApi request shapes', () => {
     await new AgentsApi(http).welcome('bridge:c1:main');
     expect(calls[0].path).toBe('/api/agents/bridge%3Ac1%3Amain/chat/welcome');
   });
-
 });
 
 describe('AgentsApi.create', () => {

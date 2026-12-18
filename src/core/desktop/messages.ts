@@ -40,7 +40,12 @@ export interface DesktopActionResult {
 export type DesktopInbound = DesktopFrame | DesktopStreamError | DesktopActionResult;
 
 export type DesktopPointerType =
-  'click' | 'dblclick' | 'mousedown' | 'mouseup' | 'mousemove' | 'scroll';
+  | 'click'
+  | 'dblclick'
+  | 'mousedown'
+  | 'mouseup'
+  | 'mousemove'
+  | 'scroll';
 
 export interface DesktopPointerEvent {
   type: DesktopPointerType;
@@ -71,7 +76,11 @@ export interface DesktopNamedAction {
 }
 
 export type DesktopOutbound =
-  DesktopPointerEvent | DesktopTypeEvent | DesktopKeyEvent | DesktopNamedAction | { type: 'stop' };
+  | DesktopPointerEvent
+  | DesktopTypeEvent
+  | DesktopKeyEvent
+  | DesktopNamedAction
+  | { type: 'stop' };
 
 export function buildStartMessage(options: DesktopStartOptions): Record<string, unknown> {
   return {

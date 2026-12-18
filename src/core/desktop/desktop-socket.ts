@@ -12,7 +12,13 @@ import {
 } from './messages';
 
 export type DesktopConnectionStatus =
-  'idle' | 'connecting' | 'streaming' | 'reconnecting' | 'stopped' | 'error' | 'unauthorized';
+  | 'idle'
+  | 'connecting'
+  | 'streaming'
+  | 'reconnecting'
+  | 'stopped'
+  | 'error'
+  | 'unauthorized';
 
 export interface DesktopSocketOptions {
   baseUrl: string;

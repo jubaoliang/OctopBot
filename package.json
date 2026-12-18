@@ -93,24 +93,25 @@
     "react-native-svg": "15.15.4",
     "react-native-web": "0.21.2",
     "react-native-webview": "13.16.1",
-    "react-native-worklets": "0.11.4"
+    "react-native-worklets": "0.11.4",
+    "zustand": "^5.1.0"
   },
   "devDependencies": {
     "@commitlint/cli": "^21.2.4",
     "@commitlint/config-conventional": "^21.2.4",
-    "@types/jest": "^30.0.0",
+    "@types/markdown-it": "^14.2.0",
     "@types/react": "~19.2.15",
     "commitizen": "^4.3.2",
     "cz-conventional-changelog": "^3.3.0",
-    "eslint": "^9.39.5",
-    "eslint-config-expo": "^57.0.2",
     "husky": "^9.1.7",
-    "jest": "^30.5.2",
-    "jest-expo": "^57.0.6",
+    "knip": "^6.56.2",
     "lint-staged": "^17.6.0",
-    "prettier": "^3.9.10",
+    "markdown-it": "^15.1.0",
+    "oxfmt": "^0.41.0",
+    "oxlint": "^1.98.0",
     "react-native-svg-transformer": "^1.5.3",
-    "typescript": "~6.0.3"
+    "typescript": "~6.0.3",
+    "vitest": "^4.1.12"
   },
   "scripts": {
     "start": "expo start",
@@ -125,10 +126,17 @@
     "build:ios:ipa": "bash ./scripts/build-ios-ipa.sh",
     "build:harmony": "bash ./scripts/build-harmony-hap.sh",
     "web": "expo start --web",
-    "lint": "eslint .",
+    "lint": "oxlint",
+    "lint:fix": "oxlint --fix --fix-suggestions",
     "typecheck": "tsc --noEmit",
-    "format": "prettier --write .",
-    "test": "jest",
+    "fmt": "oxfmt",
+    "fmt:check": "oxfmt --check",
+    "format": "oxfmt",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "knip": "knip",
+    "architecture:check": "node ./scripts/architecture-check.mjs",
+    "verify:pre-push": "node ./scripts/verify-pre-push.mjs",
     "licenses": "node ./scripts/generate-licenses.mjs",
     "check:version": "node ./scripts/check-version.mjs",
     "commit": "cz",
@@ -136,11 +144,11 @@
   },
   "lint-staged": {
     "*.{ts,tsx}": [
-      "eslint --fix",
-      "prettier --write"
+      "oxlint --fix --fix-suggestions",
+      "oxfmt"
     ],
-    "*.{js,json,md,yml,yaml}": [
-      "prettier --write"
+    "*.{js,mjs,cjs,json,md,yml,yaml}": [
+      "oxfmt"
     ]
   },
   "config": {

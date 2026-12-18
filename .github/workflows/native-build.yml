@@ -4,7 +4,9 @@
 #   Artifacts stay on the workflow run for 7 days.
 # - workflow_dispatch: manual build for all platforms or a single platform.
 # - workflow_call: called by release.yml after the draft Release exists;
-#   release.yml attaches the resulting artifacts to the draft.
+#   release.yml attaches the resulting artifacts to the draft. A called
+#   workflow inherits the caller's github context, so the tag-push call sees
+#   github.event_name == 'push' (not 'workflow_call').
 name: Native build
 
 on:
@@ -49,7 +51,9 @@ on:
 
 concurrency:
   group: native-build-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'workflow_call' }}
+  # Release builds (called from release.yml on a tag push) must never be
+  # cancelled by a later run; PR/dispatch builds may be.
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 permissions:
   contents: read
@@ -62,7 +66,7 @@ jobs:
   android:
     name: Android APK
     if: >-
-      github.event_name == 'workflow_call' ||
+      github.event_name == 'push' ||
       (github.event_name == 'workflow_dispatch' && (inputs.platform == 'all' || inputs.platform == 'android')) ||
       (github.event_name == 'pull_request' && startsWith(github.event.pull_request.title, 'chore(release)'))
     runs-on: ubuntu-latest
@@ -192,7 +196,7 @@ jobs:
   ios:
     name: iOS IPA
     if: >-
-      github.event_name == 'workflow_call' ||
+      github.event_name == 'push' ||
       (github.event_name == 'workflow_dispatch' && (inputs.platform == 'all' || inputs.platform == 'ios')) ||
       (github.event_name == 'pull_request' && startsWith(github.event.pull_request.title, 'chore(release)'))
     runs-on: macos-26
@@ -279,7 +283,7 @@ jobs:
   harmony:
     name: HarmonyOS HAP
     if: >-
-      github.event_name == 'workflow_call' ||
+      github.event_name == 'push' ||
       (github.event_name == 'workflow_dispatch' && (inputs.platform == 'all' || inputs.platform == 'harmony')) ||
       (github.event_name == 'pull_request' && startsWith(github.event.pull_request.title, 'chore(release)'))
     runs-on: ubuntu-24.04

@@ -83,7 +83,9 @@ export function filterKnowledgeBases(
 
 /** What the chip says: nothing picked, the one base's name, or a count. */
 export type KnowledgeSummary =
-  { kind: 'none' } | { kind: 'one'; name: string } | { kind: 'many'; count: number };
+  | { kind: 'none' }
+  | { kind: 'one'; name: string }
+  | { kind: 'many'; count: number };
 
 export function knowledgeSummary(
   selected: readonly string[],

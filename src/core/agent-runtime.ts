@@ -5,7 +5,12 @@
  * the few phases the chat and roster distinguish.
  */
 export type AgentRuntimePhase =
-  'running' | 'starting' | 'stopping' | 'stopped' | 'failed' | 'unknown';
+  | 'running'
+  | 'starting'
+  | 'stopping'
+  | 'stopped'
+  | 'failed'
+  | 'unknown';
 
 export function agentRuntimePhase(state: string | null | undefined): AgentRuntimePhase {
   switch ((state ?? '').trim().toLowerCase()) {

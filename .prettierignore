@@ -1,9 +1,0 @@
-node_modules
-.expo
-dist
-coverage
-ios
-android
-package-lock.json
-assets
-src/legal/licenses.json

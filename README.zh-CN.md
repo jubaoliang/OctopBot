@@ -65,7 +65,7 @@ pnpm run ios        # 或：pnpm run android —— 首次运行会编译原生�
 | 动效     | Reanimated 4 + worklets、Gesture Handler                                                  |
 | 原生能力 | expo-glass-effect（iOS 26 液态玻璃）、expo-blur 回退、expo-secure-store                   |
 | 后端契约 | REST + WebSocket，见 [`docs/api-contract.md`](docs/api-contract.md)（服务端 Octop 1.0.x） |
-| 测试     | Jest + jest-expo、Maestro E2E                                                             |
+| 测试     | Vitest、Maestro E2E                                                                       |
 | 质量门禁 | ESLint（严格、类型感知）、Prettier、commitlint + Conventional Commits                     |
 
 ## 🧪 测试

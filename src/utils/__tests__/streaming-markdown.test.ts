@@ -1,6 +1,12 @@
 import { MarkdownIt } from 'react-native-markdown-display';
 
-import { balanceStreamingMarkdown } from '../streaming-markdown';
+import {
+  STREAMING_CARET,
+  balanceStreamingMarkdown,
+  formatStreamingTailBlock,
+  resolveMarkdownRenderMode,
+  splitMarkdownBlocks,
+} from '../streaming-markdown';
 
 /** Same parser options as the chat thread renderer. */
 const md = MarkdownIt({ typographer: true, linkify: true });
@@ -256,5 +262,185 @@ describe('balanceStreamingMarkdown', () => {
         }
       }
     });
+  });
+});
+
+describe('resolveMarkdownRenderMode', () => {
+  it('separates streaming and static turns explicitly', () => {
+    expect(resolveMarkdownRenderMode(true)).toBe('streaming');
+    expect(resolveMarkdownRenderMode(false)).toBe('static');
+  });
+});
+
+describe('balanceStreamingMarkdown strikethrough', () => {
+  it('closes an unclosed strikethrough span', () => {
+    expect(balanceStreamingMarkdown('这是~~删除到一半')).toBe('这是~~删除到一半~~');
+  });
+
+  it('leaves balanced, escaped, range tilde, and code spans untouched', () => {
+    for (const src of [
+      '~~done~~',
+      '20~25',
+      'a ~~ b',
+      'text ~~',
+      '\\~\\~escaped',
+      'use `~~code` here',
+    ]) {
+      expect(balanceStreamingMarkdown(src)).toBe(src);
+    }
+  });
+
+  it('closes nested bold and strikethrough innermost-first', () => {
+    expect(balanceStreamingMarkdown('**bold ~~del')).toBe('**bold ~~del~~**');
+    expect(balanceStreamingMarkdown('~~del **bold')).toBe('~~del **bold**~~');
+    expect(balanceStreamingMarkdown('**bold ~~del**')).toBe('**bold ~~del**~~');
+  });
+});
+
+describe('splitMarkdownBlocks', () => {
+  it('returns empty for empty or whitespace-only input', () => {
+    expect(splitMarkdownBlocks('', md)).toEqual([]);
+    expect(splitMarkdownBlocks('   \n\n  ', md)).toEqual([]);
+  });
+
+  it('splits commonmark and gfm top-level blocks accurately', () => {
+    const src = [
+      '# Heading',
+      '',
+      'Paragraph one.',
+      '',
+      '- item 1',
+      '- item 2',
+      '',
+      '1. first',
+      '',
+      '   continued para',
+      '',
+      '2. second',
+      '',
+      '```ts',
+      'const a = 1;',
+      '',
+      'const b = 2;',
+      '```',
+      '',
+      '> quote 1',
+      '>',
+      '> quote 2',
+      '',
+      '| A | B |',
+      '| - | - |',
+      '| 1 | 2 |',
+      '',
+      '---',
+      '',
+      '    indented code',
+      '',
+      'Tail',
+    ].join('\n');
+
+    expect(splitMarkdownBlocks(src, md)).toEqual([
+      { type: 'heading_open', content: '# Heading' },
+      { type: 'paragraph_open', content: 'Paragraph one.' },
+      { type: 'bullet_list_open', content: '- item 1\n- item 2' },
+      { type: 'ordered_list_open', content: '1. first\n\n   continued para\n\n2. second' },
+      { type: 'fence', content: '```ts\nconst a = 1;\n\nconst b = 2;\n```' },
+      { type: 'blockquote_open', content: '> quote 1\n>\n> quote 2' },
+      { type: 'table_open', content: '| A | B |\n| - | - |\n| 1 | 2 |' },
+      { type: 'hr', content: '---' },
+      { type: 'code_block', content: '    indented code' },
+      { type: 'paragraph_open', content: 'Tail' },
+    ]);
+  });
+
+  it('keeps an unclosed code fence spanning blank lines in one block', () => {
+    const src = 'Intro\n\n```py\nx = 1\n\ny = 2';
+    expect(splitMarkdownBlocks(src, md)).toEqual([
+      { type: 'paragraph_open', content: 'Intro' },
+      { type: 'fence', content: '```py\nx = 1\n\ny = 2' },
+    ]);
+  });
+
+  it('keeps an indented code fence inside a list item in the list block', () => {
+    const src = '1. run\n   ```sh\n   ls';
+    expect(splitMarkdownBlocks(src, md)).toEqual([
+      { type: 'ordered_list_open', content: '1. run\n   ```sh\n   ls' },
+    ]);
+  });
+
+  it('falls back to a single document block when reference link definitions exist', () => {
+    const src = 'See [docs][ref].\n\n[ref]: https://example.com';
+    expect(splitMarkdownBlocks(src, md)).toEqual([{ type: 'document', content: src }]);
+  });
+
+  it('normalizes CRLF line endings', () => {
+    expect(splitMarkdownBlocks('First\r\n\r\nSecond\r', md)).toEqual([
+      { type: 'paragraph_open', content: 'First' },
+      { type: 'paragraph_open', content: 'Second' },
+    ]);
+  });
+
+  it('keeps completed prefix blocks strictly identical across streaming frames', () => {
+    const frames = [
+      '# Title\n\nIntro paragraph.',
+      '# Title\n\nIntro paragraph.\n\n- item 1\n- item 2',
+      '# Title\n\nIntro paragraph.\n\n- item 1\n- item 2\n\n```ts\nconst x = 1;',
+      '# Title\n\nIntro paragraph.\n\n- item 1\n- item 2\n\n```ts\nconst x = 1;\n```\n\n| A | B |\n| - | - |\n| 1 | 2 |',
+      '# Title\n\nIntro paragraph.\n\n- item 1\n- item 2\n\n```ts\nconst x = 1;\n```\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\nFinal **tail',
+    ];
+    const parsed = frames.map(frame => splitMarkdownBlocks(frame, md));
+    for (let f = 1; f < parsed.length; f++) {
+      const prev = parsed[f - 1];
+      const curr = parsed[f];
+      expect(curr.length).toBeGreaterThan(prev.length);
+      // Blocks strictly before the previous tail (0 .. prev.length - 2) are
+      // already closed and must never change as new blocks stream in.
+      for (let i = 0; i < prev.length - 1; i++) {
+        expect(curr[i].content).toBe(prev[i].content);
+      }
+    }
+  });
+});
+
+describe('formatStreamingTailBlock', () => {
+  it('balances prose, headings, lists, and blockquotes with a trailing caret', () => {
+    expect(formatStreamingTailBlock({ type: 'paragraph_open', content: '这是**加粗' })).toBe(
+      `这是**加粗** ${STREAMING_CARET}`,
+    );
+    expect(formatStreamingTailBlock({ type: 'heading_open', content: '## **Title' })).toBe(
+      `## **Title** ${STREAMING_CARET}`,
+    );
+    expect(formatStreamingTailBlock({ type: 'bullet_list_open', content: '- *item' })).toBe(
+      `- *item* ${STREAMING_CARET}`,
+    );
+    expect(formatStreamingTailBlock({ type: 'blockquote_open', content: '> ~~del' })).toBe(
+      `> ~~del~~ ${STREAMING_CARET}`,
+    );
+  });
+
+  it('omits inline caret on fences, code blocks, tables, and thematic breaks', () => {
+    expect(formatStreamingTailBlock({ type: 'fence', content: '```ts\nconst x = 1;' })).toBe(
+      '```ts\nconst x = 1;\n```',
+    );
+    expect(formatStreamingTailBlock({ type: 'code_block', content: '    x = 1' })).toBe(
+      '    x = 1',
+    );
+    expect(
+      formatStreamingTailBlock({ type: 'table_open', content: '| A | B |\n| - | - |\n| 1 | 2 |' }),
+    ).toBe('| A | B |\n| - | - |\n| 1 | 2 |');
+    expect(formatStreamingTailBlock({ type: 'hr', content: '---' })).toBe('---');
+    expect(
+      formatStreamingTailBlock({ type: 'ordered_list_open', content: '1. run\n   ```sh\n   ls' }),
+    ).toBe('1. run\n   ```sh\n   ls\n```');
+  });
+
+  it('never leaks closing fence backticks into rendered code for an unclosed fence', () => {
+    const formatted = formatStreamingTailBlock({
+      type: 'fence',
+      content: '```ts\nconst x = 1;',
+    });
+    const html = md.render(formatted);
+    expect(html).toContain('<pre><code class="language-ts">const x = 1;\n</code></pre>');
+    expect(html).not.toContain('```');
   });
 });

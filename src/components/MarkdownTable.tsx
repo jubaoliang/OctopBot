@@ -115,7 +115,12 @@ export function MarkdownTable({
           trackEnd();
         }}
       >
-        <View style={style}>{grid}</View>
+        {/* Claim the touch inside the ScrollView when horizontally scrollable so
+            an enclosing Pressable (e.g. the chat reply long-press wrapper) does
+            not swallow horizontal drags before the ScrollView can take over. */}
+        <View style={style} onStartShouldSetResponder={() => needsScroll}>
+          {grid}
+        </View>
       </ScrollView>
       {needsScroll && !atEnd ? (
         <View pointerEvents="none" style={styles.fade}>
