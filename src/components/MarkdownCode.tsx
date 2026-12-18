@@ -44,13 +44,26 @@ const VIEWER_PAD = 12;
  * copy / expand actions, near-body monospace, and long blocks clipped behind
  * a fade into a full-screen viewer (line numbers + wrap toggle).
  */
-export function CodeFence({ code, language }: { code: string; language?: string }) {
+export function CodeFence({
+  code,
+  language,
+  highlight = true,
+}: {
+  code: string;
+  language?: string;
+  /** Skip synchronous highlight.js tokenization while a fence is still streaming. */
+  highlight?: boolean;
+}) {
   const { tokens, resolvedMode } = useTheme();
   const { t: strings } = useI18n();
   const { fontScale } = useWindowDimensions();
   const [viewerOpen, setViewerOpen] = useState(false);
   const body = code.replace(/\n$/, '');
-  const spans = useMemo(() => highlightToSpans(body, language), [body, language]);
+  const spans = useMemo<SyntaxSpan[]>(
+    () =>
+      highlight ? highlightToSpans(body, language) : body ? [{ text: body, role: 'plain' }] : [],
+    [body, language, highlight],
+  );
   const colors = useMemo(() => resolveSyntaxColors(tokens, resolvedMode), [tokens, resolvedMode]);
   const lineCount = useMemo(() => body.split('\n').length, [body]);
   const clipped = lineCount > CLIP_LINES;

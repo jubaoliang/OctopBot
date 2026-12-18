@@ -1,8 +1,8 @@
 /**
- * Streaming markdown softening: while a turn is mid-stream, fences and
- * emphasis markers are often unclosed, which markdown renderers draw as
- * literal asterisks/backticks. This appends the missing closers so the
- * partial text still renders as intended.
+ * Streaming markdown utilities: two-mode rendering (`streaming` vs `static`),
+ * top-level CommonMark block splitting so stable prefix blocks skip
+ * re-rendering as tokens append, and tail balancing so unclosed delimiters
+ * never flash as raw asterisks, backticks, or tildes mid-stream.
  *
  * Only the text the stream is still writing can be unclosed, so inline
  * balancing looks at the last block alone (the trailing paragraph, list item,
@@ -10,6 +10,103 @@
  * bullets, thematic breaks, escaped `\*`, code spans, fenced code and
  * free-standing ones such as `2 * 3` — never ask for a closer.
  */
+
+export type MarkdownRenderMode = 'static' | 'streaming';
+
+export const STREAMING_CARET = '▍';
+
+export function resolveMarkdownRenderMode(streaming: boolean): MarkdownRenderMode {
+  return streaming ? 'streaming' : 'static';
+}
+
+export interface MarkdownBlockToken {
+  readonly type: string;
+  readonly level: number;
+  readonly map: [number, number] | null;
+}
+
+export interface MarkdownBlock {
+  readonly type: string;
+  readonly content: string;
+}
+
+/**
+ * Splits markdown into top-level blocks using the caller's `markdown-it` block
+ * parser. Completed prefix blocks keep identical `content` across token
+ * flushes so memoized block views can bail out without re-parsing.
+ */
+export function splitMarkdownBlocks<
+  T extends MarkdownBlockToken,
+  P extends {
+    readonly block: {
+      parse(src: string, md: P, env: Record<string, unknown>, outTokens: T[]): void;
+    };
+  },
+>(source: string, parser: P): MarkdownBlock[] {
+  if (!source) return [];
+  const normalized = source.replace(/\r\n?/g, '\n');
+  const env: Record<string, unknown> = {};
+  const tokens: T[] = [];
+  parser.block.parse(normalized, parser, env, tokens);
+
+  if (
+    typeof env.references === 'object' &&
+    env.references !== null &&
+    Object.keys(env.references).length > 0
+  ) {
+    return [{ type: 'document', content: normalized }];
+  }
+
+  const lines = normalized.split('\n');
+  const blocks: MarkdownBlock[] = [];
+  for (const tok of tokens) {
+    if (tok.level !== 0 || tok.map === null) continue;
+    const [start, end] = tok.map;
+    const raw = lines.slice(start, end).join('\n');
+    const content =
+      tok.type === 'fence' || tok.type === 'code_block' ? raw : raw.replace(/\n+$/, '');
+    if (content.length > 0) {
+      blocks.push({ type: tok.type, content });
+    }
+  }
+  return blocks;
+}
+
+const CLOSING_FENCE_TAIL_LINE = /^\s*(?:>\s?)*(?:`{3,}|~{3,})\s*$/;
+const PIPE_TABLE_TAIL_LINE = /^\s*\|/;
+
+function lastNonEmptyLine(text: string): string {
+  const lines = text.split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (lines[i].trim() !== '') return lines[i];
+  }
+  return '';
+}
+
+/**
+ * Balances incomplete syntax on the trailing streaming block and appends an
+ * inline caret only when doing so cannot corrupt block-level syntax.
+ */
+export function formatStreamingTailBlock(block: MarkdownBlock): string {
+  const balanced = balanceStreamingMarkdown(block.content);
+  if (
+    block.type === 'fence' ||
+    block.type === 'code_block' ||
+    block.type === 'table_open' ||
+    block.type === 'hr'
+  ) {
+    return balanced;
+  }
+  const tailLine = lastNonEmptyLine(balanced);
+  if (
+    CLOSING_FENCE_TAIL_LINE.test(tailLine) ||
+    THEMATIC_BREAK.test(tailLine.replace(QUOTE_PREFIX, '')) ||
+    PIPE_TABLE_TAIL_LINE.test(tailLine)
+  ) {
+    return balanced;
+  }
+  return `${balanced} ${STREAMING_CARET}`;
+}
 
 export function balanceStreamingMarkdown(source: string): string {
   const lines = source.split('\n');
@@ -128,17 +225,19 @@ function balanceTail(source: string, tailLines: string[]): string {
 interface InlineClosers {
   /** Backticks that close a code span still open at the end. */
   code: string;
-  /** Asterisks that close emphasis still open at the end, innermost first. */
+  /** Markers that close emphasis / strikethrough still open at the end, innermost first. */
   emphasis: string;
 }
+
+type DelimiterToken = '*' | '**' | '~~';
 
 const ASCII_PUNCTUATION = /[!-/:-@[-`{-~]/;
 const PUNCTUATION = /[\p{P}\p{S}]/u;
 const WHITESPACE = /\s/u;
 
 function inlineClosers(text: string): InlineClosers {
-  // Open emphasis delimiters, outermost first: 1 = `*`, 2 = `**`.
-  const stack: number[] = [];
+  // Open inline delimiters, outermost first.
+  const stack: DelimiterToken[] = [];
   let i = 0;
   while (i < text.length) {
     const ch = text[i];
@@ -162,7 +261,15 @@ function inlineClosers(text: string): InlineClosers {
     }
     if (ch === '*') {
       const run = runLength(text, i, '*');
-      applyDelimiterRun(stack, run, text[i - 1], text[i + run]);
+      applyAsteriskRun(stack, run, text[i - 1], text[i + run]);
+      i += run;
+      continue;
+    }
+    if (ch === '~') {
+      const run = runLength(text, i, '~');
+      if (run === 2) {
+        applyStrikethroughRun(stack, text[i - 1], text[i + run]);
+      }
       i += run;
       continue;
     }
@@ -171,9 +278,28 @@ function inlineClosers(text: string): InlineClosers {
   return { code: '', emphasis: emphasisClosers(stack) };
 }
 
+function applyStrikethroughRun(
+  stack: DelimiterToken[],
+  before: string | undefined,
+  after: string | undefined,
+): void {
+  const beforeSpace = before === undefined || WHITESPACE.test(before);
+  const afterSpace = after === undefined || WHITESPACE.test(after);
+  if (!beforeSpace) {
+    const openIndex = stack.lastIndexOf('~~');
+    if (openIndex !== -1) {
+      stack.splice(openIndex, 1);
+      return;
+    }
+  }
+  if (!afterSpace) {
+    stack.push('~~');
+  }
+}
+
 /** CommonMark flanking rules decide whether a `*` run can open or close. */
-function applyDelimiterRun(
-  stack: number[],
+function applyAsteriskRun(
+  stack: DelimiterToken[],
   length: number,
   before: string | undefined,
   after: string | undefined,
@@ -187,34 +313,32 @@ function applyDelimiterRun(
 
   let remaining = length;
   if (canClose) {
-    while (remaining > 0 && stack.length > 0) {
-      const top = stack[stack.length - 1];
+    for (let i = stack.length - 1; i >= 0 && remaining > 0; i--) {
+      const entry = stack[i];
+      if (entry === '~~') continue;
+      const top = entry.length;
       if (top <= remaining) {
-        stack.pop();
+        stack.splice(i, 1);
         remaining -= top;
       } else {
-        stack[stack.length - 1] = top - remaining;
+        stack[i] = '*'.repeat(top - remaining) as '*' | '**';
         remaining = 0;
       }
     }
   }
   if (remaining > 0 && canOpen) {
     if (remaining === 1) {
-      stack.push(1);
+      stack.push('*');
     } else if (remaining === 2) {
-      stack.push(2);
+      stack.push('**');
     } else {
-      stack.push(1, 2);
+      stack.push('*', '**');
     }
   }
 }
 
-function emphasisClosers(stack: number[]): string {
-  return stack
-    .slice()
-    .reverse()
-    .map(size => '*'.repeat(size))
-    .join('');
+function emphasisClosers(stack: DelimiterToken[]): string {
+  return stack.slice().reverse().join('');
 }
 
 function runLength(text: string, start: number, ch: string): number {

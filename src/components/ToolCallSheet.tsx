@@ -17,16 +17,12 @@ import { continuousCorners, layout, radius, typeScale, useTokens } from '@/theme
 /** Characters of input or output drawn before "Show all". */
 const COLLAPSED_CHARS = 2000;
 
-/** Status and duration of a call as one line, e.g. "Done · 1.2 s". */
+/**
+ * Where a call stands, e.g. "Running" or "Failed". `durationMs` stays on the
+ * step; this line leaves it off.
+ */
 export function toolStatusLine(step: ToolStep, copy: Dict['chat']): string {
-  const parts: string[] = [];
-  if (step.status) {
-    parts.push(copy.toolStatus[step.status]);
-  }
-  if (step.durationMs !== undefined) {
-    parts.push(copy.toolDuration(step.durationMs));
-  }
-  return parts.join(' · ');
+  return step.status ? copy.toolStatus[step.status] : '';
 }
 
 /**
