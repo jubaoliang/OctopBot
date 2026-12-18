@@ -3,6 +3,10 @@
 # secrets are set, else unsigned fallback), and HarmonyOS HAP (unsigned unless
 # signing secrets are set) in parallel → finalize notes →
 # upload to COS at octopbot/release/<version>/ → promote Draft to Published.
+# After the Release is published, a `sign-<tag>` tag is created so BlueKing
+# (GitHub "Create Branch Or Tag" trigger) can start the KeyStore signing job.
+# The tag is created with SIGN_TRIGGER_PAT: events from GITHUB_TOKEN do not
+# trigger further GitHub Actions workflows.
 #
 # Android signing secrets (required):
 #   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
@@ -24,6 +28,12 @@
 # COS upload secrets (same names as the Octop server repo):
 #   RELEASE_COS_SECRET_ID, RELEASE_COS_SECRET_KEY, RELEASE_COS_BUCKET,
 #   RELEASE_COS_REGION, RELEASE_COS_ENDPOINT
+#
+# BlueKing signing trigger secret:
+#   SIGN_TRIGGER_PAT — PAT used to create the `sign-<tag>` tag after publishing
+#     Fine-grained PAT: repository jubaoliang/OctopBot, Contents: Read and write
+#     (Metadata: Read-only is added automatically); no other permissions needed.
+#     Classic PAT: `repo` scope.
 name: Release
 
 on:
@@ -217,8 +227,33 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Check signing trigger PAT
+        env:
+          SIGN_TRIGGER_PAT: ${{ secrets.SIGN_TRIGGER_PAT }}
+        run: |
+          if [ -z "$SIGN_TRIGGER_PAT" ]; then
+            echo "::error::SIGN_TRIGGER_PAT is not set; the BlueKing signing trigger tag cannot be created."
+            exit 1
+          fi
+
       - name: Promote draft Release to published
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: gh release edit "$TAG" --draft=false
+
+      - name: Create BlueKing signing trigger tag
+        env:
+          GH_TOKEN: ${{ secrets.SIGN_TRIGGER_PAT }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          sha="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${TAG}" --jq .sha)"
+          sign_tag="sign-${TAG}"
+          if gh api "repos/${GITHUB_REPOSITORY}/git/refs/tags/${sign_tag}" >/dev/null 2>&1; then
+            gh api "repos/${GITHUB_REPOSITORY}/git/refs/tags/${sign_tag}" --method DELETE >/dev/null
+          fi
+          gh api "repos/${GITHUB_REPOSITORY}/git/refs" \
+            --method POST \
+            -f ref="refs/tags/${sign_tag}" \
+            -f sha="$sha"
