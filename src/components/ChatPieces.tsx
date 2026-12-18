@@ -380,7 +380,8 @@ export function ProcessCard({
 
 /**
  * One tool call in the expanded card: name, then where it stands (running,
- * failed, or how long it took). Opens the call's input and output.
+ * failed, or stopped). A finished call has nothing further to say. Opens
+ * the call's input and output.
  */
 function ToolRow({
   step,
@@ -394,11 +395,9 @@ function ToolRow({
   const t = useTokens();
   const { t: strings } = useI18n();
   const statusLine = toolStatusLine(step, strings.chat);
-  // A finished call shows only its time; the word "Done" adds nothing.
-  let trailing = statusLine;
-  if (step.status === 'done') {
-    trailing = step.durationMs !== undefined ? strings.chat.toolDuration(step.durationMs) : '';
-  }
+  // "Done" adds nothing next to the name. The recorded duration stays off
+  // the row; running, failed and stopped still say so.
+  const trailing = step.status === 'done' ? '' : statusLine;
   return (
     <PressableHighlight
       accessibilityRole="button"
