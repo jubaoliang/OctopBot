@@ -1,6 +1,6 @@
 import { Component, memo, useMemo, type ReactNode } from 'react';
 import { Text, View, type StyleProp, type TextStyle } from 'react-native';
-import Markdown, { type MarkdownIt, type MarkdownProps } from 'react-native-markdown-display';
+import Markdown, { type MarkdownProps } from 'react-native-markdown-display';
 
 import {
   STREAMING_CARET,
@@ -8,6 +8,9 @@ import {
   splitMarkdownBlocks,
   type MarkdownRenderMode,
 } from '@/utils/streaming-markdown';
+
+/** Instance type. The package re-exports the constructor as a value, so it cannot be imported as a type. */
+type MarkdownItInstance = NonNullable<MarkdownProps['markdownit']>;
 
 export interface StreamingMarkdownProps {
   content: string;
@@ -17,7 +20,7 @@ export interface StreamingMarkdownProps {
   /** Optional rules used only for the active streaming tail block (e.g. unhighlighted CodeFence). */
   streamingTailRules?: MarkdownProps['rules'];
   onLinkPress?: (url: string) => boolean;
-  markdownit: MarkdownIt;
+  markdownit: MarkdownItInstance;
   fallbackTextStyle?: StyleProp<TextStyle>;
 }
 
@@ -72,7 +75,7 @@ const StableMarkdownBlock = memo(function StableMarkdownBlock({
   style: MarkdownProps['style'];
   rules: MarkdownProps['rules'];
   onLinkPress?: (url: string) => boolean;
-  markdownit: MarkdownIt;
+  markdownit: MarkdownItInstance;
 }) {
   return (
     <Markdown style={style} rules={rules} onLinkPress={onLinkPress} markdownit={markdownit}>

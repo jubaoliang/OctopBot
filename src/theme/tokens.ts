@@ -82,6 +82,12 @@ export interface ThemeTokens {
   /** Glyphs over a photo, and the dimmed disc behind them. */
   mediaControl: string;
   mediaControlFill: string;
+  /** Ink on a solid white media control (e.g. mouse FAB). Always dark. */
+  mediaControlInk: string;
+  /** Soft white fill on the media backdrop (inputs, active dock). */
+  mediaControlSoft: string;
+  /** Muted text: 60% white still clears 4.5:1 over mediaControlSoft. */
+  mediaControlMuted: string;
   /** Voice call: the hang-up disc (system red in both modes) and its glyph. */
   callHangUp: string;
   callHangUpGlyph: string;
@@ -263,6 +269,9 @@ export const lightTokens: ThemeTokens = {
   mediaBackdrop: '#000000',
   mediaControl: '#FFFFFF',
   mediaControlFill: 'rgba(28,28,30,0.55)',
+  mediaControlInk: '#111111',
+  mediaControlSoft: 'rgba(255,255,255,0.12)',
+  mediaControlMuted: 'rgba(255,255,255,0.60)',
   callHangUp: '#FF3B30',
   callHangUpGlyph: '#FFFFFF',
   callWarning: 'rgba(255,204,0,0.92)',
@@ -311,6 +320,9 @@ export const darkTokens: ThemeTokens = {
   mediaBackdrop: '#000000',
   mediaControl: '#FFFFFF',
   mediaControlFill: 'rgba(28,28,30,0.55)',
+  mediaControlInk: '#111111',
+  mediaControlSoft: 'rgba(255,255,255,0.12)',
+  mediaControlMuted: 'rgba(255,255,255,0.60)',
   callHangUp: '#FF453A',
   callHangUpGlyph: '#FFFFFF',
   callWarning: 'rgba(255,214,10,0.92)',

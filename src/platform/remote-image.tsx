@@ -14,6 +14,8 @@ export function RemoteImage({
   headers,
   accessibilityLabel,
   contentFit = 'cover',
+  cachePolicy,
+  allowDownscaling,
   style,
   testID,
 }: {
@@ -21,6 +23,10 @@ export function RemoteImage({
   headers?: Record<string, string>;
   accessibilityLabel?: string;
   contentFit?: ImageContentFit;
+  /** Live, private frames bypass both the memory and disk image caches. */
+  cachePolicy?: ImageProps['cachePolicy'];
+  /** Keep source pixels when the image will be magnified after layout. */
+  allowDownscaling?: boolean;
   /**
    * Accept shared StyleSheet entries. RN's ViewStyle `overflow: "scroll"`
    * union is wider than expo-image's ImageStyle; narrow at this boundary.
@@ -34,6 +40,8 @@ export function RemoteImage({
       source={source}
       style={[styles.base, style]}
       contentFit={contentFit}
+      cachePolicy={cachePolicy}
+      allowDownscaling={allowDownscaling}
       accessibilityLabel={accessibilityLabel}
       accessibilityIgnoresInvertColors
       testID={testID}

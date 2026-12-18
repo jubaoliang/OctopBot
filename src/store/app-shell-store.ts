@@ -526,6 +526,10 @@ export const useAppShellStore = create<AppShellStoreState>((set, get) => ({
       router.push('/connect');
       return;
     }
+    if (route === 'remote-desktop') {
+      router.push('/remote-desktop');
+      return;
+    }
     router.push('/settings');
   },
 }));

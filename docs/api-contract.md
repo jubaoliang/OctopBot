@@ -213,6 +213,17 @@ The expert roster merges remote experts the same way the web console does. Requi
 
 Creating, editing and disconnecting links stays on the web console.
 
+## Remote desktop (`src/octop/api/routers/desktop/`)
+
+Host screen stream for users with the `desktop` permission (admins bypass). The app opens a viewer from the left drawer; install / uninstall of the virtual desktop stays on the web console.
+
+| Method | Path                     | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ------ | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/desktop/status`    | `{ok, desktop_supported, setup_state, platform, display, reason, install_script, start_command, geometry, permissions_needed[], active_sessions?, session_limit?, …}`. The stream is usable only when `ok` and `setup_state === "ready"`.                                                                                                                                                                                                                                                                                                                |
+| WS     | `/api/desktop-stream/ws` | JPEG frames + OS input. Query `?token=` and/or first message `{type:"start", token, monitor?, quality?, max_fps?}`. Inbound: `{type:"frame", data, width, height}`, `{type:"error", code?, message}`, `{type:"action_result", action, ok}`. Outbound pointer: `click` / `dblclick` / `mousedown` / `mouseup` / `mousemove` / `scroll` with `x,y,canvas_width,canvas_height,screen_width,screen_height`; also `type`, `keydown`/`keyup`, `desktop_action`, `stop`. Close `4001` auth, `4003` not ready / forbidden, `4029` session limit (max 3 viewers). |
+
+Mobile defaults: quality 65, max_fps 8. Pause the socket when the app backgrounds.
+
 ## Out of scope for mobile v1
 
-Admin/user management, provider admin CRUD, IM channels, connectors, memory, workspace files, skills CRUD, bridge link management, update, terminal, plugins, `/api/mobile/*` (capability-gated, revisit later). Available if the design calls for them.
+Admin/user management, provider admin CRUD, IM channels, connectors, memory, workspace files, skills CRUD, bridge link management, update, terminal, plugins, `/api/mobile/*` (Remote Phone / ADB stream — capability-gated, revisit later), desktop install/uninstall SSE, WebRTC. Available if the design calls for them.
