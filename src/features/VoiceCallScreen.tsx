@@ -16,15 +16,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, {
-  Circle,
-  Defs,
-  LinearGradient,
-  Path,
-  RadialGradient,
-  Rect,
-  Stop,
-} from 'react-native-svg';
+import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
 import {
   Airplay,
   Bluetooth,
@@ -551,17 +543,7 @@ function Backdrop({ accent, live }: { accent: string; live: boolean }) {
   );
 }
 
-// Rings leaving the portrait (dialing, and the expert's voice).
-const ripple = {
-  animationName: {
-    from: { transform: [{ scale: 1.02 }], opacity: 0.6 },
-    to: { transform: [{ scale: 1.6 }], opacity: 0 },
-  },
-  animationIterationCount: 'infinite',
-  animationTimingFunction: 'ease-out',
-} as const;
-
-// Listening: the halo breathes.
+// Gentle halo breath while dialing, listening, or thinking.
 const breathe = {
   animationName: {
     '0%': { transform: [{ scale: 1 }] },
@@ -573,33 +555,10 @@ const breathe = {
   animationTimingFunction: 'ease-in-out',
 } as const;
 
-// Thinking: two arcs turning around the portrait.
-const spin = {
-  animationName: {
-    from: { transform: [{ rotate: '0deg' }] },
-    to: { transform: [{ rotate: '360deg' }] },
-  },
-  animationDuration: 1960,
-  animationIterationCount: 'infinite',
-  animationTimingFunction: 'linear',
-} as const;
-
-// The burst when the call connects.
-const burst = {
-  animationName: {
-    from: { transform: [{ scale: 1 }], opacity: 0.8 },
-    to: { transform: [{ scale: 1.7 }], opacity: 0 },
-  },
-  animationDuration: 800,
-  animationTimingFunction: 'ease-out',
-  animationFillMode: 'forwards',
-} as const;
-
 /**
- * The portrait and its ring: pulses while dialing, breathes while listening,
- * swells with the user's voice, turns while thinking and ripples while the
- * expert speaks. Under Reduce Motion the ring is still and only its size
- * and the status line carry the state.
+ * Minimalist portrait disc with a single soft halo that breathes calmly while
+ * dialing, listening, or thinking and swells subtly with voice level. Under
+ * Reduce Motion the halo stays still and the status line carries the state.
  */
 function CallOrb({
   call,
@@ -626,40 +585,42 @@ function CallOrb({
   const reduceMotion = useReducedMotion();
   const level = reduceMotion ? 0 : call.level;
   const live = call.phase === 'live';
+  const dialing = call.phase === 'connecting' || call.phase === 'reconnecting';
   const quiet =
     live &&
     (call.audioInterrupted ||
       (call.muted && call.state !== 'bot_speaking' && call.state !== 'thinking'));
-  const box = Math.round(size * 1.9);
+  const box = Math.round(size * 1.36);
 
   const interrupted = call.interrupted;
 
   const halo =
-    !live || quiet
+    quiet || call.phase === 'ended'
       ? 0
-      : call.state === 'user_speaking'
-        ? 1.08 + 0.32 * level
-        : call.state === 'bot_speaking'
-          ? 1.06 + 0.16 * level
-          : call.state === 'listening'
-            ? 1.07 + 0.12 * level
-            : 1.04;
-  const haloOpacity =
-    call.state === 'user_speaking'
-      ? 0.16 + 0.18 * level
+      : dialing
+        ? 1.08
+        : call.state === 'user_speaking'
+          ? 1.06 + 0.14 * level
+          : call.state === 'bot_speaking'
+            ? 1.06 + 0.1 * level
+            : call.state === 'listening'
+              ? 1.06 + 0.06 * level
+              : 1.05;
+  const haloOpacity = dialing
+    ? 0.12
+    : call.state === 'user_speaking'
+      ? 0.14 + 0.1 * level
       : call.state === 'bot_speaking'
-        ? 0.18 + 0.22 * level
-        : call.state === 'listening'
-          ? 0.12
-          : 0.08;
+        ? 0.15 + 0.12 * level
+        : 0.1;
   const portraitScale = !live
     ? call.phase === 'ended'
       ? 0.96
-      : 0.92
+      : 0.94
     : interrupted
       ? 0.94
       : call.state === 'bot_speaking'
-        ? 1 + level * 0.05
+        ? 1 + level * 0.03
         : call.state === 'user_speaking'
           ? 1 + level * 0.02
           : 1;
@@ -667,22 +628,21 @@ function CallOrb({
   const haloScale = useSharedValue(halo);
   const portrait = useSharedValue(portraitScale);
   useEffect(() => {
-    haloScale.set(withTiming(halo, { duration: reduceMotion ? 0 : 120 }));
+    haloScale.set(withTiming(halo, { duration: reduceMotion ? 0 : 140 }));
   }, [halo, haloScale, reduceMotion]);
   useEffect(() => {
-    portrait.set(withTiming(portraitScale, { duration: reduceMotion ? 0 : 200 }));
+    portrait.set(withTiming(portraitScale, { duration: reduceMotion ? 0 : 180 }));
   }, [portraitScale, portrait, reduceMotion]);
   const haloStyle = useAnimatedStyle(() => ({ transform: [{ scale: haloScale.get() }] }));
   const portraitStyle = useAnimatedStyle(() => ({ transform: [{ scale: portrait.get() }] }));
 
   const disc = { width: size, height: size, borderRadius: size / 2 };
-  const dialing = call.phase === 'connecting' || call.phase === 'reconnecting';
-  const rippling =
+  const breathing =
     !reduceMotion &&
-    ((dialing && !call.ending) || (live && !quiet && call.state === 'bot_speaking'));
-  const period = dialing ? 1800 : 1200;
+    !quiet &&
+    ((dialing && !call.ending) ||
+      (live && (call.state === 'listening' || call.state === 'thinking')));
   const badge = Math.round(size * 0.3);
-  const arc = size * 1.12;
 
   return (
     <PressableScale
@@ -698,100 +658,36 @@ function CallOrb({
       style={[styles.orb, { width: box, height: box }]}
       testID="call-character"
     >
-      {rippling
-        ? [0, period / 3, (period * 2) / 3].map(delay => (
-            <Animated.View
-              key={`${dialing ? 'dial' : 'talk'}-${delay}`}
-              pointerEvents="none"
-              style={[
-                styles.layer,
-                disc,
-                { borderWidth: 2, borderColor: accent },
-                ripple,
-                { animationDuration: period, animationDelay: delay },
-              ]}
-            />
-          ))
-        : null}
-      {dialing && reduceMotion ? (
-        <View
-          pointerEvents="none"
-          style={[
-            styles.layer,
-            disc,
-            { borderWidth: 2, borderColor: accent, opacity: 0.4, transform: [{ scale: 1.12 }] },
-          ]}
-        />
-      ) : null}
       {halo > 0 ? (
         <Animated.View pointerEvents="none" style={[styles.layer, disc, haloStyle]}>
           <Animated.View
-            key={call.state === 'listening' && !reduceMotion ? 'breathing' : 'still'}
+            key={breathing ? 'breathing' : 'still'}
             style={[
               styles.fill,
               {
                 borderRadius: size / 2,
                 backgroundColor: accent,
                 opacity: haloOpacity,
-                borderWidth:
-                  call.state === 'thinking'
-                    ? 0
-                    : 2 + 3 * (call.state === 'user_speaking' ? level : 0),
-                borderColor: accent,
               },
-              call.state === 'listening' && !reduceMotion ? breathe : null,
+              breathing ? breathe : null,
             ]}
           />
-        </Animated.View>
-      ) : null}
-      {live && !quiet && call.state === 'thinking' ? (
-        <Animated.View
-          pointerEvents="none"
-          style={[styles.layer, { width: arc, height: arc }, reduceMotion ? null : spin]}
-        >
-          <Svg width={arc} height={arc} viewBox="0 0 100 100">
-            <Path
-              d="M 50 2 A 48 48 0 0 1 98 50"
-              stroke={accent}
-              strokeWidth={4}
-              strokeLinecap="round"
-              fill="none"
-            />
-            <Path
-              d="M 50 98 A 48 48 0 0 1 2 50"
-              stroke={accent}
-              strokeOpacity={0.4}
-              strokeWidth={4}
-              strokeLinecap="round"
-              fill="none"
-            />
-          </Svg>
         </Animated.View>
       ) : null}
       {quiet || call.phase === 'ended' ? (
         <View
           pointerEvents="none"
-          style={[styles.layer, { width: size * 1.08, height: size * 1.08 }]}
-        >
-          <Svg width={size * 1.08} height={size * 1.08} viewBox="0 0 100 100">
-            <Circle
-              cx={50}
-              cy={50}
-              r={48}
-              stroke={quiet ? t.textTertiary : accent}
-              strokeOpacity={quiet ? 0.6 : 0.3}
-              strokeWidth={2}
-              strokeDasharray={quiet ? '4 6' : undefined}
-              fill="none"
-            />
-          </Svg>
-        </View>
-      ) : null}
-      {call.connectedCount > 0 && !reduceMotion ? (
-        <Animated.View
-          key={`burst-${call.connectedCount}`}
-          pointerEvents="none"
-          style={[styles.layer, disc, { borderWidth: 4, borderColor: accent, opacity: 0 }, burst]}
+          style={[
+            styles.layer,
+            {
+              width: size * 1.08,
+              height: size * 1.08,
+              borderRadius: (size * 1.08) / 2,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: quiet ? t.borderStrong : accent,
+              opacity: quiet ? 0.7 : 0.4,
+            },
+          ]}
         />
       ) : null}
       <Animated.View style={[disc, portraitStyle, { opacity: live ? 1 : 0.8 }]}>
@@ -822,7 +718,7 @@ function CallOrb({
       {interrupted ? (
         <GlassSurface
           glassStyle="regular"
-          style={[styles.interrupted, { top: box / 2 - size * 0.78 }]}
+          style={[styles.interrupted, { top: 0 }]}
           fallbackStyle={{ backgroundColor: t.surfaceRaised }}
           testID="call-interrupted"
         >

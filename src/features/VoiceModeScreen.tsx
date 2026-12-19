@@ -340,34 +340,34 @@ function VoiceBackdrop({ accent, live }: { accent: string; live: boolean }) {
   );
 }
 
-// Rings ripple out of the orb while it listens or speaks (UI-thread CSS
-// animation); speaking ripples faster than listening.
-const ripple = {
+// Gentle breathing scale while listening or speaking.
+const livePulse = {
   animationName: {
-    from: { transform: [{ scale: 1 }], opacity: 0.35 },
-    to: { transform: [{ scale: 1.55 }], opacity: 0 },
+    '0%': { transform: [{ scale: 1 }] },
+    '50%': { transform: [{ scale: 1.04 }] },
+    '100%': { transform: [{ scale: 1 }] },
   },
   animationIterationCount: 'infinite',
-  animationTimingFunction: 'ease-out',
+  animationTimingFunction: 'ease-in-out',
 } as const;
 
-// Thinking: the orb breathes.
-const breathe = {
+// Calm breathing while thinking.
+const thinkPulse = {
   animationName: {
-    '0%': { opacity: 1 },
-    '50%': { opacity: 0.55 },
-    '100%': { opacity: 1 },
+    '0%': { transform: [{ scale: 1 }], opacity: 1 },
+    '50%': { transform: [{ scale: 1.02 }], opacity: 0.82 },
+    '100%': { transform: [{ scale: 1 }], opacity: 1 },
   },
-  animationDuration: 1800,
+  animationDuration: 2200,
   animationIterationCount: 'infinite',
   animationTimingFunction: 'ease-in-out',
 } as const;
 
 /**
- * The state, drawn large: a soft disc at rest, a filled one with ripples
- * while listening or speaking, a breathing one while thinking. Under Reduce
- * Motion the ripples become one still ring and nothing breathes; the glyph
- * and the status line carry the state on their own.
+ * Minimalist Liquid Glass center disc: neutral glass at rest, accent-tinted
+ * with a gentle breathing scale while listening or speaking, and a calm soft
+ * pulse while thinking. Under Reduce Motion the disc stays still and its tint,
+ * glyph, and status line carry the state.
  */
 function VoiceOrb({
   phase,
@@ -383,42 +383,24 @@ function VoiceOrb({
   const { tokens } = useTheme();
   const reduceMotion = useReducedMotion();
   const { width, height } = useWindowDimensions();
-  // Large on any phone, never crowding a short landscape window.
-  const size = Math.round(Math.max(120, Math.min(200, width * 0.44, height * 0.26)));
+  // Clean, balanced circle across phones and compact landscape windows.
+  const size = Math.round(Math.max(120, Math.min(184, width * 0.42, height * 0.24)));
   const live = phase === 'listening' || phase === 'speaking';
-  const fill = live ? tokens.accent : tokens.accentSoft;
-  const glyph = live ? tokens.textInverse : tokens.accent;
+  const idle = phase === 'idle';
+  const tintColor = live ? tokens.accent : idle ? undefined : tokens.accentSoft;
+  const glyph = live ? tokens.textInverse : idle ? tokens.textPrimary : tokens.accent;
   const disc = { width: size, height: size, borderRadius: size / 2 };
-  const period = phase === 'speaking' ? 1100 : 1700;
+  const motionKey = reduceMotion ? 'still' : phase;
+  const motionStyle = reduceMotion
+    ? null
+    : live
+      ? [livePulse, { animationDuration: phase === 'speaking' ? 1600 : 2200 }]
+      : phase === 'thinking'
+        ? thinkPulse
+        : null;
 
   return (
-    <View style={[styles.orbWrap, { width: size * 1.6, height: size * 1.6 }]}>
-      {live && !reduceMotion
-        ? [0, period / 2].map(delay => (
-            <Animated.View
-              key={`${phase}-${delay}`}
-              pointerEvents="none"
-              style={[
-                styles.ring,
-                disc,
-                { backgroundColor: tokens.accent },
-                ripple,
-                { animationDuration: period, animationDelay: delay },
-              ]}
-            />
-          ))
-        : null}
-      {live && reduceMotion ? (
-        <View
-          pointerEvents="none"
-          style={[
-            styles.ring,
-            disc,
-            styles.stillRing,
-            { borderColor: tokens.accentSoft, transform: [{ scale: 1.2 }] },
-          ]}
-        />
-      ) : null}
+    <View style={[styles.orbWrap, { width: size + 24, height: size + 24 }]}>
       <PressableScale
         accessibilityRole="button"
         accessibilityLabel={label}
@@ -429,22 +411,27 @@ function VoiceOrb({
         scaleTo={0.96}
         style={[disc, continuousCorners]}
       >
-        <Animated.View
-          key={phase === 'thinking' && !reduceMotion ? 'breathing' : 'still'}
-          style={[disc, phase === 'thinking' && !reduceMotion ? breathe : null]}
-        >
+        <Animated.View key={motionKey} style={[disc, motionStyle]}>
           <GlassSurface
             glassStyle="regular"
             interactive={!disabled}
-            tintColor={fill}
+            tintColor={tintColor}
             style={[styles.orb, disc, continuousCorners]}
-            fallbackStyle={{ backgroundColor: fill }}
+            fallbackStyle={
+              idle
+                ? {
+                    backgroundColor: tokens.surface,
+                    borderColor: tokens.borderSubtle,
+                    borderWidth: StyleSheet.hairlineWidth,
+                  }
+                : { backgroundColor: live ? tokens.accent : tokens.accentSoft }
+            }
           >
-            {phase === 'idle' ? <Mic size={size * 0.3} color={glyph} /> : null}
-            {phase === 'listening' ? <AudioLines size={size * 0.3} color={glyph} /> : null}
+            {phase === 'idle' ? <Mic size={size * 0.28} color={glyph} /> : null}
+            {phase === 'listening' ? <AudioLines size={size * 0.28} color={glyph} /> : null}
             {phase === 'transcribing' ? <ActivityIndicator size="large" color={glyph} /> : null}
-            {phase === 'thinking' ? <Ellipsis size={size * 0.3} color={glyph} /> : null}
-            {phase === 'speaking' ? <Volume2 size={size * 0.3} color={glyph} /> : null}
+            {phase === 'thinking' ? <Ellipsis size={size * 0.28} color={glyph} /> : null}
+            {phase === 'speaking' ? <Volume2 size={size * 0.28} color={glyph} /> : null}
           </GlassSurface>
         </Animated.View>
       </PressableScale>
@@ -478,8 +465,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: layout.screenMargin,
   },
   orbWrap: { alignItems: 'center', justifyContent: 'center' },
-  ring: { position: 'absolute' },
-  stillRing: { borderWidth: 6 },
   orb: { alignItems: 'center', justifyContent: 'center' },
   status: { ...typeScale.headline, textAlign: 'center' },
   notice: { ...typeScale.footnote, textAlign: 'center' },
