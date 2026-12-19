@@ -71,6 +71,7 @@ import { VoiceAvatar } from '@/features/voice-call-avatar';
 import { useVoiceCallSettings } from '@/features/voice-call-settings-context';
 import { useI18n } from '@/i18n/I18nProvider';
 import type { Dict } from '@/i18n/strings';
+import { GlassGroup, GlassSurface } from '@/platform/glass';
 import { openAppSettings } from '@/platform/linking';
 import { callAudio } from '@/platform/voice-call-audio';
 import { continuousCorners, layout, radius, typeScale, useTheme, useTokens } from '@/theme';
@@ -335,7 +336,10 @@ export function VoiceCallScreen({ expert, thread, onClose, onOpenSettings }: Voi
   );
 
   const controls = (
-    <View style={[styles.controls, { paddingBottom: Math.max(insets.bottom, 12) }]}>
+    <GlassGroup
+      spacing={16}
+      style={[styles.controls, { paddingBottom: Math.max(insets.bottom, 12) }]}
+    >
       {!ending ? (
         <>
           <CallControl
@@ -361,11 +365,15 @@ export function VoiceCallScreen({ expert, thread, onClose, onOpenSettings }: Voi
             style={styles.controlColumn}
             testID="call-hang-up"
           >
-            <View
-              style={[styles.hangUp, { backgroundColor: t.callHangUp, shadowColor: t.callHangUp }]}
+            <GlassSurface
+              glassStyle="regular"
+              interactive
+              tintColor={t.callHangUp}
+              style={styles.hangUp}
+              fallbackStyle={{ backgroundColor: t.callHangUp, shadowColor: t.callHangUp }}
             >
               <Phone size={32} color={t.callHangUpGlyph} style={styles.hangUpGlyph} />
-            </View>
+            </GlassSurface>
             <Text style={[styles.controlLabel, { color: t.textSecondary }]} numberOfLines={1}>
               {strings.call.hangUp}
             </Text>
@@ -377,13 +385,20 @@ export function VoiceCallScreen({ expert, thread, onClose, onOpenSettings }: Voi
           accessibilityRole="button"
           accessibilityLabel={strings.common.close}
           onPress={close}
-          style={[styles.closeButton, { backgroundColor: t.textPrimary }]}
           testID="call-close"
         >
-          <Text style={[styles.closeLabel, { color: t.bg }]}>{strings.common.close}</Text>
+          <GlassSurface
+            glassStyle="regular"
+            interactive
+            tintColor={t.textPrimary}
+            style={styles.closeButton}
+            fallbackStyle={{ backgroundColor: t.textPrimary }}
+          >
+            <Text style={[styles.closeLabel, { color: t.bg }]}>{strings.common.close}</Text>
+          </GlassSurface>
         </PressableScale>
       )}
-    </View>
+    </GlassGroup>
   );
 
   return (
@@ -805,16 +820,15 @@ function CallOrb({
         </View>
       </Animated.View>
       {interrupted ? (
-        <View
-          style={[
-            styles.interrupted,
-            { backgroundColor: t.surfaceRaised, top: box / 2 - size * 0.78 },
-          ]}
+        <GlassSurface
+          glassStyle="regular"
+          style={[styles.interrupted, { top: box / 2 - size * 0.78 }]}
+          fallbackStyle={{ backgroundColor: t.surfaceRaised }}
           testID="call-interrupted"
         >
           <Hand size={14} color={t.textPrimary} />
           <Text style={[styles.interruptedText, { color: t.textPrimary }]}>{interruptedLabel}</Text>
-        </View>
+        </GlassSurface>
       ) : null}
     </PressableScale>
   );
@@ -833,15 +847,18 @@ function CallBanner({
   const background = tone === 'info' ? t.fill : tone === 'warning' ? t.callWarning : t.callAlert;
   const ink = tone === 'info' ? t.textPrimary : t.callBannerInk;
   return (
-    <View
+    <GlassSurface
+      glassStyle="regular"
+      tintColor={tone === 'info' ? undefined : background}
       accessible
       accessibilityLiveRegion="polite"
       accessibilityLabel={text}
-      style={[styles.banner, { backgroundColor: background }]}
+      style={styles.banner}
+      fallbackStyle={{ backgroundColor: background }}
     >
       <Icon size={15} color={ink} />
       <Text style={[styles.bannerText, { color: ink }]}>{text}</Text>
-    </View>
+    </GlassSurface>
   );
 }
 
@@ -881,9 +898,15 @@ function CallControl({
       style={[styles.controlColumn, disabled ? styles.disabled : null]}
       testID={testID}
     >
-      <View style={[styles.control, { backgroundColor: on ? t.textPrimary : t.fill }]}>
+      <GlassSurface
+        glassStyle="regular"
+        interactive={!disabled}
+        tintColor={on ? t.textPrimary : undefined}
+        style={styles.control}
+        fallbackStyle={{ backgroundColor: on ? t.textPrimary : t.fill }}
+      >
         {children}
-      </View>
+      </GlassSurface>
       <Text style={[styles.controlLabel, { color: t.textSecondary }]} numberOfLines={1}>
         {label}
       </Text>
@@ -951,10 +974,12 @@ function RoundIconButton({
       disabled={disabled}
       onPress={onPress}
       scaleTo={0.9}
-      style={[styles.iconButton, disabled ? styles.disabled : null]}
+      style={disabled ? styles.disabled : null}
       testID={testID}
     >
-      {children}
+      <GlassSurface glassStyle="regular" interactive={!disabled} style={styles.iconButton}>
+        {children}
+      </GlassSurface>
     </PressableScale>
   );
 }
@@ -982,8 +1007,10 @@ function CaptionsPanel({
   const lines = expanded ? call.captions : call.captions.slice(-2);
 
   return (
-    <View
-      style={[styles.captions, { backgroundColor: t.surface, borderColor: t.borderSubtle }]}
+    <GlassSurface
+      glassStyle="regular"
+      style={styles.captions}
+      fallbackStyle={{ backgroundColor: t.surface, borderColor: t.borderSubtle }}
       testID="call-captions"
     >
       <PressableHighlight
@@ -1051,7 +1078,7 @@ function CaptionsPanel({
           ))}
         </ScrollView>
       )}
-    </View>
+    </GlassSurface>
   );
 }
 
@@ -1095,8 +1122,10 @@ function TaskChip({
       <CircleStop size={18} color={t.textSecondary} />
     );
   return (
-    <View
-      style={[styles.task, { backgroundColor: t.surface }, answered ? styles.disabled : null]}
+    <GlassSurface
+      glassStyle="regular"
+      style={[styles.task, answered ? styles.disabled : null]}
+      fallbackStyle={{ backgroundColor: t.surface }}
       testID="call-task"
     >
       <View style={styles.taskRow}>
@@ -1134,7 +1163,7 @@ function TaskChip({
           />
         </View>
       ) : null}
-    </View>
+    </GlassSurface>
   );
 }
 
@@ -1184,7 +1213,12 @@ function EndPanel({
   if (ending.error !== null && ending.reason !== 'hangup') {
     const code = ending.error;
     return (
-      <View style={[styles.endCard, { backgroundColor: t.surface }]} testID="call-end-error">
+      <GlassSurface
+        glassStyle="regular"
+        style={styles.endCard}
+        fallbackStyle={{ backgroundColor: t.surface }}
+        testID="call-end-error"
+      >
         <View style={styles.endRow}>
           <TriangleAlert size={18} color={t.callAlert} />
           <Text style={[styles.endText, { color: t.textPrimary }]}>
@@ -1211,7 +1245,7 @@ function EndPanel({
             testID="call-open-mic-settings"
           />
         ) : null}
-      </View>
+      </GlassSurface>
     );
   }
   return (
@@ -1261,6 +1295,7 @@ const styles = StyleSheet.create({
   iconButton: {
     width: layout.hitTarget,
     height: layout.hitTarget,
+    borderRadius: layout.hitTarget / 2,
     alignItems: 'center',
     justifyContent: 'center',
   },

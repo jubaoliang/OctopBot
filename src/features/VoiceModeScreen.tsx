@@ -10,8 +10,14 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import Animated, { useReducedMotion } from 'react-native-reanimated';
+import Animated, {
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { AudioLines, Ellipsis, Mic, Volume2, X } from 'lucide-react-native';
 
 import { PressableScale } from '@/components/PressableScale';
@@ -21,6 +27,7 @@ import { speakableText } from '@/core/speech/speakable-text';
 import { stopReadAloud, useReadAloud } from '@/features/read-aloud';
 import { useVoiceInput } from '@/features/useVoiceInput';
 import { useI18n } from '@/i18n/I18nProvider';
+import { GlassSurface } from '@/platform/glass';
 import { haptics } from '@/platform/haptics';
 import { continuousCorners, layout, typeScale, useTheme } from '@/theme';
 
@@ -203,6 +210,10 @@ export function VoiceModeScreen({
         ]}
         testID="voice-mode"
       >
+        <VoiceBackdrop
+          accent={tokens.accent}
+          live={phase === 'listening' || phase === 'speaking'}
+        />
         <Text
           accessibilityRole="header"
           style={[styles.title, { color: tokens.textPrimary }]}
@@ -268,15 +279,64 @@ export function VoiceModeScreen({
           }}
           style={styles.end}
         >
-          <View style={[styles.endDisc, { backgroundColor: tokens.fill }]}>
+          <GlassSurface
+            glassStyle="regular"
+            interactive
+            style={styles.endDisc}
+            fallbackStyle={{ backgroundColor: tokens.fill }}
+          >
             <X size={24} color={tokens.textPrimary} />
-          </View>
+          </GlassSurface>
           <Text style={[styles.endLabel, { color: tokens.textSecondary }]}>
             {strings.voiceMode.end}
           </Text>
         </PressableScale>
       </View>
     </Modal>
+  );
+}
+
+/**
+ * Soft accent light behind the voice stage so Liquid Glass controls have
+ * colour and luminance to refract without competing with the transcript.
+ */
+function VoiceBackdrop({ accent, live }: { accent: string; live: boolean }) {
+  const { resolvedMode } = useTheme();
+  const dark = resolvedMode === 'dark';
+  const opacity = useSharedValue(live ? 1 : 0.6);
+  const reduceMotion = useReducedMotion();
+  useEffect(() => {
+    opacity.set(withTiming(live ? 1 : 0.6, { duration: reduceMotion ? 0 : 600 }));
+  }, [live, opacity, reduceMotion]);
+  const style = useAnimatedStyle(() => ({ opacity: opacity.get() }));
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[StyleSheet.absoluteFill, style]}
+      onLayout={event => {
+        const { width, height } = event.nativeEvent.layout;
+        setSize(prev =>
+          prev.width === width && prev.height === height ? prev : { width, height },
+        );
+      }}
+    >
+      <Svg width={size.width} height={size.height}>
+        <Defs>
+          <RadialGradient id="voice-mode-glow" cx="50%" cy="62%" rx="80%" ry="46%">
+            <Stop offset="0" stopColor={accent} stopOpacity={dark ? 0.28 : 0.14} />
+            <Stop offset="0.55" stopColor={accent} stopOpacity={dark ? 0.1 : 0.05} />
+            <Stop offset="1" stopColor={accent} stopOpacity={0} />
+          </RadialGradient>
+          <LinearGradient id="voice-mode-floor" x1="0" y1="0" x2="0" y2="1">
+            <Stop offset="0.55" stopColor={accent} stopOpacity={0} />
+            <Stop offset="1" stopColor={accent} stopOpacity={dark ? 0.1 : 0.05} />
+          </LinearGradient>
+        </Defs>
+        <Rect width={size.width} height={size.height} fill="url(#voice-mode-glow)" />
+        <Rect width={size.width} height={size.height} fill="url(#voice-mode-floor)" />
+      </Svg>
+    </Animated.View>
   );
 }
 
@@ -371,18 +431,21 @@ function VoiceOrb({
       >
         <Animated.View
           key={phase === 'thinking' && !reduceMotion ? 'breathing' : 'still'}
-          style={[
-            styles.orb,
-            disc,
-            { backgroundColor: fill },
-            phase === 'thinking' && !reduceMotion ? breathe : null,
-          ]}
+          style={[disc, phase === 'thinking' && !reduceMotion ? breathe : null]}
         >
-          {phase === 'idle' ? <Mic size={size * 0.3} color={glyph} /> : null}
-          {phase === 'listening' ? <AudioLines size={size * 0.3} color={glyph} /> : null}
-          {phase === 'transcribing' ? <ActivityIndicator size="large" color={glyph} /> : null}
-          {phase === 'thinking' ? <Ellipsis size={size * 0.3} color={glyph} /> : null}
-          {phase === 'speaking' ? <Volume2 size={size * 0.3} color={glyph} /> : null}
+          <GlassSurface
+            glassStyle="regular"
+            interactive={!disabled}
+            tintColor={fill}
+            style={[styles.orb, disc, continuousCorners]}
+            fallbackStyle={{ backgroundColor: fill }}
+          >
+            {phase === 'idle' ? <Mic size={size * 0.3} color={glyph} /> : null}
+            {phase === 'listening' ? <AudioLines size={size * 0.3} color={glyph} /> : null}
+            {phase === 'transcribing' ? <ActivityIndicator size="large" color={glyph} /> : null}
+            {phase === 'thinking' ? <Ellipsis size={size * 0.3} color={glyph} /> : null}
+            {phase === 'speaking' ? <Volume2 size={size * 0.3} color={glyph} /> : null}
+          </GlassSurface>
         </Animated.View>
       </PressableScale>
     </View>
