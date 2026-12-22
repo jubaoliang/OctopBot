@@ -381,6 +381,74 @@ export function chatFileFromUserAttachment(
   };
 }
 
+const AUTH_FILE_PATH = /^\/api\/agents\/[^/]+\/(workspace\/download|media\/preview)$/;
+
+/**
+ * A Markdown href that points at this server's own file download or preview.
+ * Those URLs need the session token, so the chat opens them the same way a
+ * file card does. A relative path is accepted; an absolute URL must be the
+ * configured server, including a deployment prefix. Anything else — another
+ * host, `file:`, a missing `path` / `source` — is not a file link.
+ */
+export function chatFileFromAuthHref(href: string, baseUrl: string): ChatFile | null {
+  const apiPath = authFileApiPath(href, baseUrl);
+  if (!apiPath) {
+    return null;
+  }
+  const name = nameFromUrl(apiPath);
+  return {
+    key: `href:${apiPath}`,
+    name,
+    kind: fileKindOf(name),
+    url: apiPath,
+  };
+}
+
+/** Server-relative `/api/agents/…` path with its query, or null. */
+function authFileApiPath(href: string, baseUrl: string): string | null {
+  const trimmed = href.trim().split('#')[0] ?? '';
+  if (!trimmed || !baseUrl.trim()) {
+    return null;
+  }
+  let pathname: string;
+  let search: string;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    const queryAt = trimmed.indexOf('?');
+    pathname = queryAt === -1 ? trimmed : trimmed.slice(0, queryAt);
+    search = queryAt === -1 ? '' : trimmed.slice(queryAt);
+  } else if (/^https?:\/\//i.test(trimmed)) {
+    let base: URL;
+    let target: URL;
+    try {
+      base = new URL(baseUrl);
+      target = new URL(trimmed);
+    } catch {
+      return null;
+    }
+    if (target.origin !== base.origin) {
+      return null;
+    }
+    const prefix = base.pathname.replace(/\/+$/, '');
+    if (prefix && target.pathname !== prefix && !target.pathname.startsWith(`${prefix}/`)) {
+      return null;
+    }
+    pathname = prefix ? target.pathname.slice(prefix.length) || '/' : target.pathname;
+    search = target.search;
+  } else {
+    return null;
+  }
+  const match = AUTH_FILE_PATH.exec(pathname);
+  if (!match) {
+    return null;
+  }
+  const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+  const required = match[1] === 'workspace/download' ? 'path' : 'source';
+  if (!params.get(required)?.trim()) {
+    return null;
+  }
+  return `${pathname}${search}`;
+}
+
 /** Appends files not already present (same key), keeping order. */
 export function mergeChatFiles(
   existing: readonly ChatFile[],

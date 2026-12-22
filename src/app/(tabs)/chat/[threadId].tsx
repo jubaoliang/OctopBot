@@ -45,6 +45,14 @@ import { ChatInput, type ChatInputHandle } from '@/components/ChatInput';
 import { AgentRuntimeBanner } from '@/components/AgentRuntimeBanner';
 import { ChatSkeleton, EmptyState } from '@/components/ListStates';
 import {
+  AssistantFiles,
+  FileCard,
+  fileErrorMessage,
+  fileSourceFor,
+  type FileAccess,
+  type ViewerImage,
+} from '@/components/ChatFiles';
+import {
   CitationChips,
   ProcessCard,
   SpeakerLabel,
@@ -95,6 +103,12 @@ import { latestReply } from '@/core/chat/voice-turn';
 import { chatTextScale } from '@/core/chat-preferences';
 import { approvalForThread } from '@/core/device-approval-queue';
 import { draftKey } from '@/core/drafts';
+import {
+  chatFileFromAuthHref,
+  chatFileFromUserAttachment,
+  serverUrl,
+  type ChatFile,
+} from '@/core/chat/chat-files';
 import {
   HISTORY_PAGE_SIZE,
   joinHistoryRows,
@@ -159,6 +173,7 @@ import { announce } from '@/platform/announce';
 import { GlassSurface } from '@/platform/glass';
 import { haptics } from '@/platform/haptics';
 import { KeyboardInsetView, dismissKeyboard } from '@/platform/keyboard';
+import { openFile } from '@/platform/file-opener';
 import { confirmOpenAppActionUrl, confirmOpenHttpUrl } from '@/platform/linking';
 import { PRESSABLE_PLATFORM_PROPS } from '@/platform/pressable-props';
 import { shareText, shareUrl } from '@/platform/share';
@@ -278,6 +293,19 @@ export default function ThreadScreen() {
   const [callSheet, setCallSheet] = useState<VoiceCallSheetKind | null>(null);
   const router = useRouter();
   const { baseUrl, token, httpClient, user, dropSession, sessionGeneration } = useAuth();
+  // Files are fetched with the session token; the scope keeps each account's
+  // cached copies apart on a shared device.
+  const fileAccess = useMemo<FileAccess | null>(
+    () =>
+      baseUrl && token
+        ? {
+            baseUrl,
+            headers: { Authorization: `Bearer ${token}` },
+            scope: `${baseUrl}\n${user?.id ?? ''}`,
+          }
+        : null,
+    [baseUrl, token, user?.id],
+  );
   // Route params: `threadId` is a path segment (`new` / `open` / forged deep
   // link). Internal suggestion pills pass `prompt` — never put user text in
   // the path, or an external `octopbot://chat/…` URL would auto-send.
@@ -685,8 +713,29 @@ export default function ThreadScreen() {
     [strings.chat.imageBlocked, tokens.textTertiary],
   );
 
+  const openingLinkFileRef = useRef(false);
   const onMarkdownLink = useCallback(
     (url: string) => {
+      // A file this server hosts needs the session token. The system browser
+      // does not have it, and a relative download path is not an http URL,
+      // so the tap used to do nothing. Open it the way a file card does.
+      const linked = fileAccess ? chatFileFromAuthHref(url, fileAccess.baseUrl) : null;
+      if (linked && fileAccess) {
+        if (openingLinkFileRef.current) {
+          return false;
+        }
+        openingLinkFileRef.current = true;
+        haptics.selection();
+        void openFile(fileSourceFor(linked, fileAccess))
+          .catch((cause: unknown) => {
+            haptics.notify('error');
+            Alert.alert(strings.chat.fileOpenFailed, fileErrorMessage(cause, strings));
+          })
+          .finally(() => {
+            openingLinkFileRef.current = false;
+          });
+        return false;
+      }
       // Device actions (call / SMS / email) confirm separately from web
       // links — the OS handler, not the browser, receives them. Exactly one
       // dialog runs per tap; both handlers return false (async alert).
@@ -707,17 +756,7 @@ export default function ThreadScreen() {
         { toolbar: tokens.bg, controls: tokens.accent },
       );
     },
-    [
-      strings.chat.actionLinkConfirm,
-      strings.chat.actionLinkMessage,
-      strings.chat.actionLinkTitle,
-      strings.chat.openLinkConfirm,
-      strings.chat.openLinkMessage,
-      strings.chat.openLinkTitle,
-      strings.common.cancel,
-      tokens.accent,
-      tokens.bg,
-    ],
+    [fileAccess, strings, tokens.accent, tokens.bg],
   );
 
   // Fresh token for the socket factory; sliding renewals land here.
@@ -2099,8 +2138,7 @@ export default function ThreadScreen() {
             text={item.text}
             attachments={item.attachments}
             agentId={agentId}
-            baseUrl={baseUrl}
-            token={token}
+            fileAccess={fileAccess}
             textScale={textScale}
             speakerLabel={strings.chat.speakerYou}
             onMenu={openMessageMenu}
@@ -2182,6 +2220,9 @@ export default function ThreadScreen() {
             onMenu={openMessageMenu}
             readAloud={readAloud.available ? readAloud.toggle : undefined}
             readAloudPhase={readAloud.activeId === item.id ? readAloud.phase : null}
+            files={item.files}
+            fileAccess={fileAccess}
+            onOpenImage={setViewerImage}
           />
         );
       }
@@ -2639,8 +2680,7 @@ const UserTurnItem = memo(function UserTurnItem({
   text,
   attachments,
   agentId,
-  baseUrl,
-  token,
+  fileAccess,
   textScale = 1,
   speakerLabel,
   onMenu,
@@ -2650,8 +2690,7 @@ const UserTurnItem = memo(function UserTurnItem({
   text: string;
   attachments?: TurnAttachment[];
   agentId: string;
-  baseUrl: string | null;
-  token: string | null;
+  fileAccess: FileAccess | null;
   textScale?: number;
   speakerLabel?: string;
   onMenu: (target: MessageMenuTarget) => void;
@@ -2660,8 +2699,7 @@ const UserTurnItem = memo(function UserTurnItem({
 }) {
   const images: BubbleImage[] = [];
   const names: string[] = [];
-  const authHeaders =
-    token !== null && token.length > 0 ? { Authorization: `Bearer ${token}` } : undefined;
+  const files: ChatFile[] = [];
   for (const attachment of attachments ?? []) {
     const label = attachment.filename ?? attachment.workspace_path;
     if (attachment.type === 'image') {
@@ -2670,32 +2708,57 @@ const UserTurnItem = memo(function UserTurnItem({
         images.push({ uri: local, label });
         continue;
       }
-      if (baseUrl) {
+      if (fileAccess) {
         const relative =
           attachment.url ??
           mediaPreviewPath(agentId, attachment.workspace_path, attachment.media_type);
         const path = relative.startsWith('/') ? relative : `/${relative}`;
+        const file: ChatFile = {
+          key: `path:${attachment.workspace_path}`,
+          name: attachment.filename ?? '',
+          kind: 'image',
+          url: path,
+          ...(attachment.media_type ? { mime: attachment.media_type } : {}),
+        };
         images.push({
-          uri: `${baseUrl}${path}`,
-          headers: authHeaders,
+          uri: serverUrl(fileAccess.baseUrl, path),
+          headers: fileAccess.headers,
           label,
+          source: fileSourceFor(file, fileAccess),
         });
         continue;
       }
     }
-    names.push(label);
+    const file = fileAccess ? chatFileFromUserAttachment(agentId, attachment) : null;
+    if (file) {
+      files.push(file);
+    } else {
+      names.push(label);
+    }
   }
+  const showBubble = text.length > 0 || images.length > 0 || names.length > 0;
   return (
-    <UserBubble
-      text={text}
-      images={images.length > 0 ? images : undefined}
-      attachmentNames={names.length > 0 ? names : undefined}
-      textScale={textScale}
-      speakerLabel={speakerLabel}
-      onLongPress={text.trim() ? () => onMenu({ kind: 'user', text }) : undefined}
-      longPressHint={menuHint}
-      onPressImage={onPressImage}
-    />
+    <View style={styles.userTurn}>
+      {showBubble ? (
+        <UserBubble
+          text={text}
+          images={images.length > 0 ? images : undefined}
+          attachmentNames={names.length > 0 ? names : undefined}
+          textScale={textScale}
+          speakerLabel={speakerLabel}
+          onLongPress={text.trim() ? () => onMenu({ kind: 'user', text }) : undefined}
+          longPressHint={menuHint}
+          onPressImage={onPressImage}
+        />
+      ) : null}
+      {fileAccess && files.length > 0 ? (
+        <View style={styles.userFiles}>
+          {files.map(file => (
+            <FileCard key={file.key} file={file} access={fileAccess} />
+          ))}
+        </View>
+      ) : null}
+    </View>
   );
 });
 
@@ -2716,6 +2779,9 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
   onMenu,
   readAloud,
   readAloudPhase,
+  files,
+  fileAccess,
+  onOpenImage,
 }: {
   id: string;
   text: string;
@@ -2723,6 +2789,10 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
   mdStyles: Record<string, object>;
   mdRules: MdRules;
   onLinkPress: (url: string) => boolean;
+  /** Files the assistant sent with this answer. */
+  files?: ChatFile[];
+  fileAccess: FileAccess | null;
+  onOpenImage: (image: ViewerImage) => void;
   /** How this answer was produced — shown above it, not after it. */
   process?: { tools: number; thinking: number; steps: ProcessStep[] };
   onProcessToggle?: (expanded: boolean) => void;
@@ -2814,6 +2884,9 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
       ) : null}
       {citations && citations.length > 0 ? (
         <CitationChips citations={citations} onOpen={onOpenCitation} />
+      ) : null}
+      {files && files.length > 0 && fileAccess ? (
+        <AssistantFiles files={files} access={fileAccess} onOpenImage={onOpenImage} />
       ) : null}
       {showActions ? (
         <View style={styles.replyActions}>
@@ -3344,6 +3417,16 @@ const styles = StyleSheet.create({
   aiCaption: { ...typeScale.caption2, textAlign: 'center', paddingTop: 2 },
   assistantBlock: {
     alignSelf: 'stretch',
+  },
+  userTurn: {
+    alignSelf: 'stretch',
+    gap: 8,
+  },
+  userFiles: {
+    alignSelf: 'flex-end',
+    width: '82%',
+    maxWidth: 320,
+    gap: 8,
   },
   // The copy glyph sits on the message's leading edge, pulled left by half its
   // padding so the icon — not the 44pt target — lines up with the prose.

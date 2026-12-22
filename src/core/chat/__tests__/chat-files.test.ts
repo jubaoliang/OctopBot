@@ -2,6 +2,7 @@ import {
   basename,
   cacheFileName,
   cacheKeyFor,
+  chatFileFromAuthHref,
   chatFileFromFrame,
   chatFileFromUserAttachment,
   chatFilesFromHistory,
@@ -362,6 +363,47 @@ describe('cache helpers', () => {
     );
     expect(stored.delivery).toBe('msg-9');
     expect(cacheKeyFor(scope, stored)).not.toBe(cacheKeyFor(scope, first));
+  });
+});
+
+describe('chatFileFromAuthHref', () => {
+  const base = 'https://octop.example.com';
+  const download = '/api/agents/main/workspace/download?path=outbound%2Fplan.pdf';
+  const preview =
+    '/api/agents/main/media/preview?source=outbound%2Fchart.png&mime_type=image%2Fpng';
+
+  it('accepts a relative download or preview on this server', () => {
+    expect(chatFileFromAuthHref(download, base)).toMatchObject({
+      name: 'plan.pdf',
+      kind: 'pdf',
+      url: download,
+    });
+    expect(chatFileFromAuthHref(preview, base)).toMatchObject({
+      name: 'chart.png',
+      kind: 'image',
+      url: preview,
+    });
+  });
+
+  it('accepts an absolute URL on the same server, including a deployment prefix', () => {
+    expect(chatFileFromAuthHref(`${base}${download}`, base)?.url).toBe(download);
+    expect(chatFileFromAuthHref(`${download}#page=1`, base)?.url).toBe(download);
+    const prefixed = 'https://corp.example.com/octop';
+    expect(chatFileFromAuthHref(`${prefixed}${download}`, `${prefixed}/`)?.url).toBe(download);
+  });
+
+  it('rejects another host, a missing file query, and non-http schemes', () => {
+    expect(chatFileFromAuthHref(`https://other.example${download}`, base)).toBeNull();
+    expect(chatFileFromAuthHref('/api/agents/main/workspace/download', base)).toBeNull();
+    expect(chatFileFromAuthHref('file:///tmp/plan.pdf', base)).toBeNull();
+    expect(chatFileFromAuthHref('javascript:alert(1)', base)).toBeNull();
+    expect(chatFileFromAuthHref('https://example.com/plan.pdf', base)).toBeNull();
+    expect(
+      chatFileFromAuthHref(
+        `https://corp.example.com/other${download}`,
+        'https://corp.example.com/octop',
+      ),
+    ).toBeNull();
   });
 });
 
