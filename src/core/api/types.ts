@@ -85,7 +85,8 @@ export interface AgentWelcome {
   task_examples?: TaskExamples;
 }
 
-export type AgentKind = 'expert' | 'team';
+/** `managed` = an expert run by an external ACP runner (its own model and modes). */
+export type AgentKind = 'expert' | 'team' | 'managed';
 
 export interface AgentSummary {
   id: string;
@@ -94,6 +95,10 @@ export interface AgentSummary {
   description: string | null;
   kind: AgentKind;
   state: string;
+  /** Why the last start failed; null once the expert runs. */
+  last_error?: string | null;
+  /** Viewer owns the expert (Octop 1.0.3b5+); absent on older servers. */
+  is_owner?: boolean;
   default_model: string | null;
   icon_name: string | null;
   icon_url: string | null;
@@ -111,6 +116,10 @@ export interface AgentSummary {
   bridge_connection_icon?: string | null;
   /** True while the cloud-collab link dropped but this shadow is still pinned. */
   bridge_disconnected?: boolean;
+  /** Public expert config; `conversation_mode` is its default Ask / Plan / Craft. */
+  config?: Record<string, unknown> | null;
+  /** Knowledge bases the expert turns on for new conversations. */
+  knowledge_base_ids?: string[];
 }
 
 export interface AgentStatus {
@@ -127,14 +136,26 @@ export interface AgentStatus {
 export interface ThreadSummary {
   thread_id: string;
   title: string | null;
-  /** Unix seconds from the server, or an ISO string from older payloads. */
+  /** Epoch seconds (integer) on stock Octop; 0 until first turn. ISO strings from older payloads tolerated. */
   last_active: string | number | null;
+  /** Epoch seconds (integer) on stock Octop. */
   created_at: string | number | null;
   pinned: boolean;
   unread_count: number;
+  /** A turn is still running server-side. */
   turn_active: boolean;
+  /**
+   * The thread is paused on an approval or an `ask_user_question` answer.
+   * Treated as false when absent.
+   */
+  awaiting_user?: boolean;
   conversation_mode: ConversationMode | null;
   model_ref: string | null;
+  /** Sticky thinking choice for this thread (absent on older servers). */
+  reasoning_mode?: ReasoningMode | null;
+  reasoning_effort?: string | null;
+  /** False for a conversation another user contributed; its settings are theirs. */
+  owned?: boolean;
   /** This user's dashboard session is bound to the thread. */
   is_active?: boolean;
   /** The thread has at least one stored message. */
@@ -183,6 +204,8 @@ export interface HistoryMessage {
   role: ChatRole;
   content: ContentBlock[];
   created_at?: string;
+  /** When the message was written, epoch milliseconds (absent on old rows). */
+  timestamp?: number;
   status?: 'error';
   error_code?: string;
   agent_id?: string;
@@ -194,10 +217,36 @@ export interface HistoryMessage {
 export interface HistoryPage {
   thread_id: string;
   messages: HistoryMessage[];
+  /** More rows exist before this page (ask again with `offset + limit`). */
   has_more: boolean;
+  /** Effective page size after the server's 1..200 clamp. */
+  limit?: number;
+  offset?: number;
+  /** Always null on the current server; paging is by `offset`. */
   next_cursor: string | null;
+  /**
+   * The thread's history is still being projected server-side: `messages` is
+   * empty and the client should ask again after `history_retry_after_ms`.
+   */
+  history_loading?: boolean;
+  history_retry_after_ms?: number;
+  /** A turn is still streaming; re-subscribe over the chat WebSocket. */
   turn_active: boolean;
-  hitl_pending: boolean;
+  /** The open approval / question of a paused turn, or null. */
+  hitl_pending: HitlPendingPayload | null;
+  /** Chat-wide approval policy; absent on servers without session policies. */
+  hitl_policy?: unknown;
+  /** Sticky Ask / Plan / Craft (absent on servers without conversation modes). */
+  conversation_mode?: ConversationMode | null;
+  /** A plan written in Plan mode and waiting to be run. */
+  pending_plan_path?: string | null;
+}
+
+/** `hitl_pending` of a history page: what is needed to answer the pause. */
+export interface HitlPendingPayload {
+  pending_id: string;
+  action_requests?: HitlActionRequest[];
+  review_configs?: HitlReviewConfig[];
 }
 
 // ---------------------------------------------------------------------------
@@ -372,10 +421,18 @@ export type ServerFrame =
       thread_id?: string;
     }
   | {
+      /**
+       * The server forwards the harness chunk: `messages` holds the finished
+       * tool messages (`content`, `tool_call_id`, `name`, `status`). The flat
+       * `name` / `id` / `output` form is accepted too. Read it through
+       * `toolResultsFromFrame` (`src/core/chat/tool-results.ts`).
+       */
       type: 'tool_result';
-      name: string;
-      id: string;
-      output: unknown;
+      node?: string;
+      messages?: unknown[];
+      name?: string;
+      id?: string;
+      output?: unknown;
       artifact?: unknown;
       display_name?: string;
       thread_id?: string;
@@ -391,6 +448,9 @@ export type ServerFrame =
       duration_ms?: number;
       hitl_paused?: boolean;
       team_member_continuing?: boolean;
+      team_wrapup?: boolean;
+      conversation_mode?: ConversationMode;
+      pending_plan_path?: string;
       thread_id?: string;
     }
   | { type: 'error'; message: string; error_code?: string; thread_id?: string }
@@ -418,6 +478,41 @@ export type ServerFrame =
   | { type: string; [key: string]: unknown }; // forward-compat: unknown frames are ignored, never crash
 
 // ---------------------------------------------------------------------------
+// Models (GET /api/providers/resolved)
+// ---------------------------------------------------------------------------
+
+/** How a model exposes thinking; server-normalized (`reasoning_capability`). */
+export interface ReasoningCapability {
+  supported: boolean;
+  /** False when thinking cannot be switched off (no `disabled` choice). */
+  toggle: boolean;
+  default_mode: ReasoningMode;
+  /** Effort levels the model accepts; empty when it has none. */
+  efforts: string[];
+  default_effort?: string | null;
+  effort_type?: string;
+  /** `status_only` = the model always thinks and takes no settings. */
+  adapter: string;
+}
+
+/** One chat model the caller may select. Its ref is `provider_name/model`. */
+export interface ResolvedModel {
+  provider_id?: number;
+  provider_name: string;
+  provider_kind?: string;
+  model: string;
+  name?: string | null;
+  reasoning?: boolean | null;
+  reasoning_config?: ReasoningCapability | null;
+}
+
+/** Per-model thinking default from the user's preferences (`model_reasoning`). */
+export interface ModelReasoningPreference {
+  mode: ReasoningMode;
+  effort?: string | null;
+}
+
+// ---------------------------------------------------------------------------
 // Knowledge bases, cron, proactive care
 // ---------------------------------------------------------------------------
 
@@ -425,10 +520,21 @@ export interface KnowledgeBase {
   knowledge_base_id: string;
   name: string;
   description: string | null;
+  /** The owner's "include in my chats by default" flag. */
+  default_open?: boolean;
   shared: boolean;
+  /** Numeric user id of the owner; only the owner (or an admin) may write. */
+  owner_user_id?: number | string;
   owner_username: string | null;
   icon_url: string | null;
+  doc_count?: number;
 }
+
+/**
+ * Indexing state of a file document. New uploads start `pending`, the
+ * worker flips them to `processing`, then `ready` or `failed`.
+ */
+export type KnowledgeDocumentStatus = 'pending' | 'processing' | 'ready' | 'failed';
 
 export interface KnowledgeDocument {
   /** Primary id; some payloads only send `document_id`. */
@@ -442,6 +548,11 @@ export interface KnowledgeDocument {
   updated_at?: number | string | null;
   /** Alias of `id` on some payloads. */
   document_id?: string;
+  /** Indexing state (`KnowledgeDocumentStatus`); unknown values show no status. */
+  status?: string;
+  /** Indexer failure text when `status` is `failed` (server wording, untranslated). */
+  error_message?: string;
+  chunk_count?: number;
 }
 
 export type CronTrigger = string; // "cron:0 9 * * *" | "interval:3600" | "date:…" | "agently:…"
@@ -450,9 +561,10 @@ export type CronTrigger = string; // "cron:0 9 * * *" | "interval:3600" | "date:
  * How a cron job delivers: `text` posts the prompt as a plain reminder
  * (no model call); `agent` runs it as a real assistant turn. The server
  * defaults to `text`, so anything the app creates as an instruction must
- * say `agent` explicitly.
+ * say `agent` explicitly. `script` jobs (created on the web) carry code or
+ * a workspace path in `prompt`; the app never creates or edits them.
  */
-export type CronTaskType = 'text' | 'agent';
+export type CronTaskType = 'text' | 'agent' | 'script';
 
 export interface CronJob {
   id: string;
@@ -460,9 +572,42 @@ export interface CronJob {
   trigger: CronTrigger;
   prompt: string;
   enabled: boolean;
-  next_run?: string | null;
-  last_run?: string | null;
+  /** Epoch seconds of the last run; the server sends no next-run time. */
+  last_run_at?: number | null;
+  /** `ok`, `error`, or `missed` (a one-shot that never ran). */
+  last_status?: string | null;
+  last_error?: string | null;
   task_type?: CronTaskType;
+}
+
+/**
+ * One execution of a cron job (`GET …/cron/{cron_id}/runs`, newer servers
+ * only). Times are epoch seconds. `status` is one of `queued`, `running`,
+ * `waiting_approval`, `succeeded`, `failed`, `cancelled`, `timed_out`; an
+ * in-progress row carries the conversation's live phase.
+ */
+export interface CronRun {
+  run_id: string;
+  cron_id: string;
+  /** Conversation the run wrote into; empty until it has one. */
+  thread_id: string;
+  status: string;
+  started_at: number | null;
+  finished_at: number | null;
+  /** Start of the reply (or the reminder text) once the run finished. */
+  summary: string;
+  error: string | null;
+  pending_id: string | null;
+  created_at: number;
+  /** True when `status` comes from the live conversation, not the row. */
+  live?: boolean;
+}
+
+export interface CronRunPage {
+  items: CronRun[];
+  total: number;
+  page: number;
+  page_size: number;
 }
 
 export interface ProactiveCareConfig {
@@ -546,6 +691,7 @@ export interface HealthStatus {
 export interface Preferences {
   locale: string | null;
   preferred_model?: string | null;
+  model_reasoning?: Record<string, ModelReasoningPreference>;
   timezone?: string | null;
 }
 

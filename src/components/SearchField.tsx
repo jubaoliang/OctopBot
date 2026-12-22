@@ -1,6 +1,8 @@
+import type { ComponentRef, Ref } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { CircleX, Search } from 'lucide-react-native';
 
+import { GlassSurface } from '@/platform/glass';
 import { haptics } from '@/platform/haptics';
 import { continuousCorners, radius, typeScale, useTokens } from '@/theme';
 
@@ -12,6 +14,8 @@ interface SearchFieldProps {
   clearLabel: string;
   testID?: string;
   autoFocus?: boolean;
+  /** The text input, so the owner can blur it. */
+  ref?: Ref<ComponentRef<typeof TextInput>>;
 }
 
 /**
@@ -26,9 +30,11 @@ interface SearchFieldProps {
  * full-box caret, never a centred pair. Verified on-device 2026-11-22.
  *
  * The layout that works instead:
- *  - the empty-state label is an overlay <Text> centred by flexbox
- *    (pointer-transparent so taps focus the input beneath it), not the
- *    native hint;
+ *  - the empty-state label is an overlay <Text> centred by flexbox — an
+ *    absolute View with justifyContent: 'center' holds it, because
+ *    `textAlignVertical` is Android-only and would leave the hint at the
+ *    top of the field on iOS (pointer-transparent so taps focus the input
+ *    beneath it), not the native hint;
  *  - the TextInput is pinned to the text line-height (caret = text height)
  *    and centred inside the wrapper;
  *  - the magnifier is centred by the row's alignItems.
@@ -43,6 +49,7 @@ export function SearchField({
   clearLabel,
   testID,
   autoFocus,
+  ref,
 }: SearchFieldProps) {
   const t = useTokens();
   const { fontScale } = useWindowDimensions();
@@ -50,12 +57,16 @@ export function SearchField({
   // 36pt at the default size: the text line plus 7pt of air above and below.
   const fieldHeight = Math.max(36, lineHeight + 14);
   return (
-    <View
-      style={[styles.field, continuousCorners, { height: fieldHeight, backgroundColor: t.fill }]}
+    <GlassSurface
+      glassStyle="regular"
+      interactive
+      style={[styles.field, continuousCorners, { height: fieldHeight }]}
+      fallbackStyle={{ backgroundColor: t.fill }}
     >
       <Search size={16} color={t.textTertiary} strokeWidth={2.4} />
       <View style={[styles.inputWrap, { height: fieldHeight }]}>
         <TextInput
+          ref={ref}
           style={[styles.input, { height: lineHeight, color: t.textBody }]}
           value={value}
           onChangeText={onChangeText}
@@ -71,13 +82,11 @@ export function SearchField({
           clearButtonMode="never"
         />
         {value.length === 0 ? (
-          <Text
-            pointerEvents="none"
-            numberOfLines={1}
-            style={[styles.hint, { color: t.textTertiary }]}
-          >
-            {placeholder}
-          </Text>
+          <View pointerEvents="none" style={styles.hintFrame}>
+            <Text numberOfLines={1} style={[styles.hint, { color: t.textTertiary }]}>
+              {placeholder}
+            </Text>
+          </View>
         ) : null}
       </View>
       {value.length > 0 ? (
@@ -96,7 +105,7 @@ export function SearchField({
           <CircleX size={16} color={t.textPlaceholder} strokeWidth={2.2} />
         </Pressable>
       ) : null}
-    </View>
+    </GlassSurface>
   );
 }
 
@@ -120,14 +129,12 @@ const styles = StyleSheet.create({
     // inputWrap centre that line in the field.
     textAlignVertical: 'center',
   },
+  hintFrame: {
+    ...StyleSheet.absoluteFill,
+    justifyContent: 'center',
+  },
   hint: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
     ...typeScale.body,
-    textAlignVertical: 'center',
   },
   clear: {
     padding: 2,

@@ -7,12 +7,8 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import {
-  GestureDetector,
-  GestureHandlerRootView,
-  usePanGesture,
-} from 'react-native-gesture-handler';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
   useAnimatedStyle,
   useReducedMotion,
@@ -22,6 +18,8 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { sheetWidth } from '@/core/adaptive-layout';
+import { GlassSurface } from '@/platform/glass';
 import { haptics } from '@/platform/haptics';
 import { useKeyboardHeight, useKeyboardState } from '@/platform/keyboard';
 import { EASE_SHEET, continuousCorners, motion, radius, typeScale, useTokens } from '@/theme';
@@ -35,8 +33,16 @@ interface BottomSheetProps {
   visible: boolean;
   /** Asked to close by the scrim, a swipe, the hardware back button or Done. */
   onClose: () => void;
+  /**
+   * Close guard for a sheet holding unsaved input. When set, the scrim, a
+   * swipe and the hardware back button call this instead of `onClose`, and a
+   * swipe settles back; the owner asks, then closes by flipping `visible`.
+   */
+  onRequestClose?: () => void;
   /** Fired once the sheet has finished sliding off screen. */
   onDismissed?: () => void;
+  /** Fired once the modal is presented, e.g. to focus a field inside it. */
+  onShow?: () => void;
   /** Screen-reader label for the dismiss layer. */
   dismissLabel: string;
   /** Sheet heading, centered above the content like a system sheet. */
@@ -76,7 +82,9 @@ interface BottomSheetProps {
 export function BottomSheet({
   visible,
   onClose,
+  onRequestClose,
   onDismissed,
+  onShow,
   dismissLabel,
   title,
   subtitle,
@@ -88,7 +96,7 @@ export function BottomSheet({
 }: BottomSheetProps) {
   const t = useTokens();
   const insets = useSafeAreaInsets();
-  const { height: windowHeight } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const reduceMotion = useReducedMotion();
   // Sheets can host text inputs (the routine builder): rise above the IME
   // and give back the covered height so the body stays reachable.
@@ -105,7 +113,13 @@ export function BottomSheet({
   // 1 once a close has been committed, so a settling gesture cannot be
   // reopened by a late effect run.
   const closing = useSharedValue(0);
-  const gestureClosing = useRef(false);
+  const gestureClosing = useSharedValue(0);
+  // Mirrors `onRequestClose` for the pan worklet.
+  const guarded = useSharedValue(onRequestClose !== undefined);
+  useEffect(() => {
+    guarded.set(onRequestClose !== undefined);
+  }, [guarded, onRequestClose]);
+  const requestClose = onRequestClose ?? onClose;
 
   const duration = reduceMotion ? 0 : motion.sheet;
 
@@ -117,7 +131,7 @@ export function BottomSheet({
   useEffect(() => {
     if (visible) {
       closing.set(0);
-      gestureClosing.current = false;
+      gestureClosing.set(0);
       if (mounted) {
         translate.set(withTiming(0, { duration, easing: EASE_SHEET }));
         return;
@@ -132,7 +146,7 @@ export function BottomSheet({
       });
       return;
     }
-    if (!mounted || gestureClosing.current) {
+    if (!mounted || gestureClosing.get() === 1) {
       return;
     }
     closing.set(1);
@@ -156,45 +170,56 @@ export function BottomSheet({
     reduceMotion,
     windowHeight,
     keyboardHeight,
+    gestureClosing,
     translate,
     closing,
     finishDismiss,
   ]);
 
   const closeFromGesture = useCallback(() => {
-    gestureClosing.current = true;
+    gestureClosing.set(1);
     haptics.impact('light');
     onClose();
-  }, [onClose]);
+  }, [gestureClosing, onClose]);
 
-  const pan = usePanGesture({
+  const askToClose = useCallback(() => {
+    onRequestClose?.();
+  }, [onRequestClose]);
+
+  const pan = Gesture.Pan()
     // Vertical drags move the sheet; horizontal ones belong to the content.
     // The pair is [lower bound, upper bound] — it must straddle zero, or the
     // gesture handler throws on mount.
-    activeOffsetY: [-8, 8],
-    failOffsetX: [-12, 12],
-    onActivate: () => {
+    .activeOffsetY([-8, 8])
+    .failOffsetX([-12, 12])
+    .onStart(() => {
       'worklet';
       if (closing.get() === 1) {
         return;
       }
       dragStart.set(translate.get());
-    },
-    onUpdate: event => {
+    })
+    .onUpdate(event => {
       'worklet';
       if (closing.get() === 1) {
         return;
       }
       // Downward only: the sheet has no detents to expand into.
       translate.set(Math.max(0, dragStart.get() + event.translationY));
-    },
-    onDeactivate: event => {
+    })
+    .onEnd(event => {
       'worklet';
       if (closing.get() === 1) {
         return;
       }
       const released = Math.max(0, dragStart.get() + event.translationY);
       if (released > DISMISS_DISTANCE || event.velocityY > DISMISS_VELOCITY) {
+        if (guarded.get()) {
+          // Guarded: settle back and let the owner decide.
+          translate.set(withTiming(0, { duration: motion.state, easing: EASE_SHEET }));
+          scheduleOnRN(askToClose);
+          return;
+        }
         closing.set(1);
         // The sheet finishes its own exit here: the parent flips `visible`
         // in the same beat and must not start a second animation. Exit past
@@ -215,8 +240,7 @@ export function BottomSheet({
       }
       // A short drag settles back instead of closing.
       translate.set(withTiming(0, { duration: motion.state, easing: EASE_SHEET }));
-    },
-  });
+    });
 
   const scrimStyle = useAnimatedStyle(() => ({
     opacity: Math.min(1, Math.max(0, 1 - translate.get() / Math.max(1, windowHeight * 0.4))),
@@ -236,6 +260,18 @@ export function BottomSheet({
   }
 
   const bottomInset = Math.max(insets.bottom, 12) + 8;
+  // On a wide window the sheet keeps a phone-like width, centred, instead of
+  // stretching edge to edge; at full width it clears landscape side insets.
+  const capped = sheetWidth(windowWidth);
+  const sheetFrame =
+    capped === null
+      ? { paddingLeft: insets.left, paddingRight: insets.right }
+      : {
+          width: capped,
+          alignSelf: 'center' as const,
+          borderLeftWidth: StyleSheet.hairlineWidth,
+          borderRightWidth: StyleSheet.hairlineWidth,
+        };
   // Never taller than the space left above the IME, or the lifted sheet's
   // header would be pushed off the top of the window.
   const sheetMaxHeight = Math.max(160, Math.min(windowHeight * 0.9, windowHeight - keyboardJs));
@@ -266,68 +302,89 @@ export function BottomSheet({
       animationType="none"
       statusBarTranslucent
       // Hardware back reaches the sheet, not the screen behind it.
-      onRequestClose={onClose}
+      onRequestClose={requestClose}
+      onShow={onShow}
     >
       {/* A Modal is its own native root on Android; the drag needs a root
-          view inside it, not the one behind the modal. */}
-      <GestureHandlerRootView style={styles.root}>
+          view inside it, not the one behind the modal. It is also the modal
+          boundary for VoiceOver: the scrim's dismiss button stays reachable,
+          and the escape gesture (two-finger Z) closes the sheet. */}
+      <GestureHandlerRootView
+        style={styles.root}
+        accessibilityViewIsModal
+        onAccessibilityEscape={onClose}
+      >
         <Animated.View style={[StyleSheet.absoluteFill, scrimStyle]}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={dismissLabel}
             style={[StyleSheet.absoluteFill, { backgroundColor: t.scrim }]}
-            onPress={onClose}
+            onPress={requestClose}
             testID={testID ? `${testID}-scrim` : undefined}
           />
         </Animated.View>
 
         <Animated.View
-          accessibilityViewIsModal
           testID={testID}
           style={[
-            styles.sheet,
-            continuousCorners,
             sheetStyle,
+            sheetFrame,
             {
-              backgroundColor: t.bg,
-              borderColor: t.borderSubtle,
-              paddingBottom: bottomInset,
               maxHeight: sheetMaxHeight,
             },
           ]}
         >
-          <GestureDetector gesture={pan}>
-            <View
-              style={styles.headerBlock}
-              onLayout={event => setHeaderHeight(event.nativeEvent.layout.height)}
-            >
-              <View style={styles.grabberZone}>
-                {grabber ? (
-                  <View style={[styles.grabber, { backgroundColor: t.textPlaceholder }]} />
+          <GlassSurface
+            glassStyle="regular"
+            style={[
+              styles.sheet,
+              continuousCorners,
+              {
+                paddingBottom: bottomInset,
+                maxHeight: sheetMaxHeight,
+              },
+            ]}
+            fallbackStyle={{
+              backgroundColor: t.bg,
+              borderColor: t.borderSubtle,
+            }}
+          >
+            <GestureDetector gesture={pan}>
+              <View
+                style={styles.headerBlock}
+                onLayout={event => setHeaderHeight(event.nativeEvent.layout.height)}
+              >
+                <View style={styles.grabberZone}>
+                  {grabber ? (
+                    <View style={[styles.grabber, { backgroundColor: t.textPlaceholder }]} />
+                  ) : null}
+                </View>
+                {title ? (
+                  <View style={styles.header}>
+                    <View style={styles.headerText}>
+                      <Text
+                        accessibilityRole="header"
+                        style={[styles.title, { color: t.textPrimary }]}
+                        numberOfLines={2}
+                      >
+                        {title}
+                      </Text>
+                      {subtitle ? (
+                        <Text
+                          style={[styles.subtitle, { color: t.textSecondary }]}
+                          numberOfLines={2}
+                        >
+                          {subtitle}
+                        </Text>
+                      ) : null}
+                    </View>
+                    {headerAction}
+                  </View>
                 ) : null}
               </View>
-              {title ? (
-                <View style={styles.header}>
-                  <View style={styles.headerText}>
-                    <Text
-                      accessibilityRole="header"
-                      style={[styles.title, { color: t.textPrimary }]}
-                      numberOfLines={2}
-                    >
-                      {title}
-                    </Text>
-                    {subtitle ? (
-                      <Text style={[styles.subtitle, { color: t.textSecondary }]} numberOfLines={2}>
-                        {subtitle}
-                      </Text>
-                    ) : null}
-                  </View>
-                  {headerAction}
-                </View>
-              ) : null}
-            </View>
-          </GestureDetector>
-          {body}
+            </GestureDetector>
+            {body}
+          </GlassSurface>
         </Animated.View>
       </GestureHandlerRootView>
     </Modal>

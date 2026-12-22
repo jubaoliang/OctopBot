@@ -2,18 +2,21 @@ import { Alert, RefreshControl, ScrollView, StyleSheet, Switch, Text, View } fro
 import { useCallback, useState } from 'react';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useFocusEffect } from 'expo-router';
-import { CalendarClock, CalendarPlus } from 'lucide-react-native';
+import { CalendarClock } from 'lucide-react-native';
 
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { useTabBarFootprint } from '@/platform/tab-bar';
 import { ActionSheet } from '@/platform/action-sheet';
 import { AgentAvatar } from '@/components/AgentAvatar';
 import { ListGroup, ListRow } from '@/components/List';
-import { EmptyState, SkeletonList } from '@/components/ListStates';
+import { EmptyState, LoadErrorState, RefreshNotice, SkeletonList } from '@/components/ListStates';
 import { PressableHighlight } from '@/components/PressableHighlight';
 import { AgentsApi } from '@/core/api/agents';
 import { CronApi } from '@/core/api/knowledge';
+import { classifyLoadError, type LoadErrorKind } from '@/core/api/load-error';
+import { lastRunOutcome, routineScheduleText } from '@/core/schedule/trigger-text';
 import type { AgentSummary, CronJob } from '@/core/api/types';
+import { createRequestSequence } from '@/core/request-sequence';
 import { useAuth } from '@/features/auth';
 import { useAppShell } from '@/features/app-shell';
 import { putChatHandoff } from '@/features/chat-handoff';
@@ -21,10 +24,20 @@ import { seedCronDetail } from '@/features/cron-handoff';
 import { RoutineBuilderSheet } from '@/features/RoutineBuilderSheet';
 import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
-import { continuousCorners, layout, radius, typeScale, useTokens } from '@/theme';
+import {
+  continuousCorners,
+  layout,
+  radius,
+  typeScale,
+  useTokens,
+  useReadableGutters,
+} from '@/theme';
 import { pickSuggestedRoutines, resolveTaskExamples } from '@/utils/quick-prompts';
+import { reinsertJob } from '@/utils/routine-edit';
 
 const MAX_SUGGESTED_ROUTINES = 3;
+
+type RowStatusKind = 'started' | 'runFailed' | 'toggleFailed' | 'deleteFailed';
 
 interface AgentCrons {
   agent: AgentSummary;
@@ -46,14 +59,27 @@ export default function AutomationScreen() {
   const { httpClient, user, ready } = useAuth();
   const router = useRouter();
   const tabBarFootprint = useTabBarFootprint();
+  const gutters = useReadableGutters();
   const [roster, setRoster] = useState<AgentCrons[]>([]);
   const [refreshing, setRefreshing] = useState(false);
+  // True once a load has succeeded; until then an empty roster means
+  // "not loaded yet" (or failed), never "no routines".
   const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<LoadErrorKind | null>(null);
+  // Focus, pull-to-refresh and a failed delete all reload; only the newest
+  // reply may replace the roster.
+  const [requests] = useState(createRequestSequence);
   const [builderOpen, setBuilderOpen] = useState(false);
   const [jobActions, setJobActions] = useState<{ agent: AgentSummary; job: CronJob } | null>(null);
-  // Last run-now outcome, sticky until fresh data supersedes it — a timed
-  // flash would be invisible to slow assistive tech (and slow automation).
-  const [runNowFlash, setRunNowFlash] = useState<{ id: string; ok: boolean } | null>(null);
+  // Last row action outcome (run now, or a failed toggle or delete), sticky
+  // until fresh data supersedes it — a timed flash would be invisible to slow
+  // assistive tech (and slow automation). Haptics are never the only feedback.
+  const [rowStatus, setRowStatus] = useState<{ id: string; kind: RowStatusKind } | null>(null);
+  // Jobs whose run-now request is in flight: one run per tap, since a second
+  // request would start a second model turn.
+  const [startingIds, setStartingIds] = useState<ReadonlySet<string>>(() => new Set());
+  // Server timezone the schedules run in, for the builder's note.
+  const [timezone, setTimezone] = useState<string | null>(null);
 
   // One source of truth; the roster and the suggestions are views of it, so
   // an optimistic delete can never clobber fresher state or strand an
@@ -66,15 +92,22 @@ export default function AutomationScreen() {
     if (!ready || !user) {
       return Promise.resolve();
     }
+    const ticket = requests.begin();
     return (async () => {
       try {
         const agentsApi = new AgentsApi(httpClient);
         const cronApi = new CronApi(httpClient);
-        const agents = await agentsApi.list();
+        const [agents, settings] = await Promise.all([
+          agentsApi.list(),
+          cronApi.settings().catch(() => null),
+        ]);
         const withJobs = await Promise.all(
           agents.map(async agent => {
+            // A failed job list fails the load: treating it as "no jobs"
+            // would hide that expert's routines and offer suggestions in
+            // their place. Suggestions are decoration and may fail alone.
             const [jobs, welcome] = await Promise.all([
-              cronApi.list(agent.agent_id).catch(() => [] as CronJob[]),
+              cronApi.list(agent.agent_id),
               agentsApi.welcome(agent.agent_id).catch(() => null),
             ]);
             return {
@@ -84,16 +117,28 @@ export default function AutomationScreen() {
             };
           }),
         );
-        // Fresh server data supersedes any sticky run-now status.
-        setRunNowFlash(null);
+        if (!ticket.isLatest()) {
+          return;
+        }
+        // Fresh server data supersedes any sticky row status.
+        setRowStatus(null);
+        setTimezone(settings?.timezone ?? null);
         setRoster(withJobs);
-      } catch {
-        // Keep the previous list on refresh failures.
-      } finally {
         setLoaded(true);
+        setLoadError(null);
+      } catch (error) {
+        // Keep the previous list on refresh failures; the notice says so.
+        if (ticket.isLatest()) {
+          setLoadError(classifyLoadError(error));
+        }
       }
     })();
-  }, [ready, user, httpClient, locale]);
+  }, [ready, user, httpClient, locale, requests]);
+
+  const retry = () => {
+    setLoadError(null);
+    void load();
+  };
 
   // Focus, not just mount: a routine created conversationally in the chat
   // tab must be visible when the user comes back here.
@@ -113,27 +158,52 @@ export default function AutomationScreen() {
           : s,
       );
     setRoster(flip(next));
+    if (rowStatus?.id === job.id) {
+      setRowStatus(null);
+    }
     void new CronApi(httpClient).update(agentId, job.id, { enabled: next }).catch(() => {
+      haptics.notify('error');
       setRoster(flip(!next));
+      setRowStatus({ id: job.id, kind: 'toggleFailed' });
     });
   };
 
-  // Visible row status for run-now outcomes — haptics are never the only
-  // feedback. Sticky until the roster reloads with fresh server data.
+  const setStarting = (id: string, starting: boolean) => {
+    setStartingIds(prev => {
+      const nextIds = new Set(prev);
+      if (starting) {
+        nextIds.add(id);
+      } else {
+        nextIds.delete(id);
+      }
+      return nextIds;
+    });
+  };
+
   const runNow = (agentId: string, job: CronJob) => {
+    if (startingIds.has(job.id)) {
+      return;
+    }
+    setStarting(job.id, true);
     void new CronApi(httpClient)
       .runNow(agentId, job.id)
       .then(() => {
         haptics.impact();
-        setRunNowFlash({ id: job.id, ok: true });
+        setRowStatus({ id: job.id, kind: 'started' });
       })
       .catch(() => {
         haptics.notify('error');
-        setRunNowFlash({ id: job.id, ok: false });
+        setRowStatus({ id: job.id, kind: 'runFailed' });
+      })
+      .finally(() => {
+        setStarting(job.id, false);
       });
   };
 
   const removeJob = (agentId: string, job: CronJob) => {
+    // Where the row sat, so a failed delete puts it back in place.
+    const position =
+      roster.find(s => s.agent.agent_id === agentId)?.jobs.findIndex(j => j.id === job.id) ?? -1;
     // Functional update: the confirmation dialog can outlive a refresh, so
     // apply the delete to the latest roster, not a render-time snapshot.
     // An expert whose last job is deleted drops out of the roster view and
@@ -147,8 +217,17 @@ export default function AutomationScreen() {
       .remove(agentId, job.id)
       .then(() => haptics.impact())
       .catch(() => {
-        // Restore the truth on failure.
-        void load();
+        // Put the row back and say why on it; a reload here would clear the
+        // status line along with the stale data.
+        haptics.notify('error');
+        setRoster(prev =>
+          prev.map(s =>
+            s.agent.agent_id === agentId && !s.jobs.some(j => j.id === job.id)
+              ? { ...s, jobs: reinsertJob(s.jobs, job, position) }
+              : s,
+          ),
+        );
+        setRowStatus({ id: job.id, kind: 'deleteFailed' });
       });
   };
 
@@ -179,20 +258,40 @@ export default function AutomationScreen() {
   const jobTitle = (job: CronJob): string =>
     job.name && job.name.trim().length > 0 ? job.name : job.prompt;
 
-  const nextRunLabel = (job: CronJob): string => {
-    if (runNowFlash?.id === job.id) {
-      return runNowFlash.ok ? strings.automation.runNowStarted : strings.automation.runNowFailed;
+  const statusText = (kind: RowStatusKind): string => {
+    switch (kind) {
+      case 'started':
+        return strings.automation.runNowStarted;
+      case 'runFailed':
+        return strings.automation.runNowFailed;
+      case 'toggleFailed':
+        return strings.automation.toggleFailed;
+      case 'deleteFailed':
+        return strings.automation.deleteFailed;
     }
-    if (!job.next_run) {
-      return job.trigger;
+  };
+
+  // A pending or failed row action, when there is one to report.
+  const rowNotice = (job: CronJob): { text: string; failed: boolean } | null => {
+    if (startingIds.has(job.id)) {
+      return { text: strings.automation.runNowStarting, failed: false };
     }
-    const when = new Date(job.next_run).toLocaleString(locale, {
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
+    if (rowStatus?.id === job.id) {
+      return { text: statusText(rowStatus.kind), failed: rowStatus.kind !== 'started' };
+    }
+    return null;
+  };
+
+  // The schedule in words (the server sends no next-run time), plus a note
+  // when the last run failed.
+  const scheduleLine = (job: CronJob): string => {
+    const schedule = routineScheduleText(job.trigger, {
+      ...strings.automation.schedule,
+      intervalEvery: strings.automation.intervalEvery,
     });
-    return strings.automation.nextRun(when);
+    return lastRunOutcome(job.last_status) === 'error'
+      ? `${schedule} · ${strings.automation.lastRunFailed}`
+      : schedule;
   };
 
   return (
@@ -203,11 +302,11 @@ export default function AutomationScreen() {
           onMenu={openDrawer}
           onCompose={() => setBuilderOpen(true)}
           composeLabel={strings.automation.newRoutine}
-          composeIcon={<CalendarPlus size={21} color={tokens.textBody} />}
+          composeSymbol="newRoutine"
         />
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={[styles.content, { paddingBottom: tabBarFootprint }]}
+          contentContainerStyle={[styles.content, gutters, { paddingBottom: tabBarFootprint }]}
           showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}
           refreshControl={
@@ -221,7 +320,24 @@ export default function AutomationScreen() {
             />
           }
         >
-          {!loaded ? <SkeletonList rows={3} /> : null}
+          {!loaded && loadError === null ? <SkeletonList rows={3} /> : null}
+          {!loaded && loadError !== null ? (
+            <LoadErrorState
+              title={strings.automation.errorTitle}
+              error={loadError}
+              onRetry={retry}
+              retryTestID="automation-retry"
+            />
+          ) : null}
+          {loaded && loadError !== null ? (
+            <RefreshNotice
+              onRetry={() => {
+                setRefreshing(true);
+                void load().finally(() => setRefreshing(false));
+              }}
+              testID="automation-refresh-failed"
+            />
+          ) : null}
           {sections.map(({ agent, jobs }) => (
             <View key={agent.agent_id} style={styles.section}>
               <View style={styles.sectionHead}>
@@ -250,6 +366,7 @@ export default function AutomationScreen() {
               >
                 {jobs.map((job, index) => {
                   const name = job.name && job.name.trim().length > 0 ? job.name : job.prompt;
+                  const notice = rowNotice(job);
                   return (
                     <View
                       key={job.id}
@@ -286,10 +403,14 @@ export default function AutomationScreen() {
                           {name}
                         </Text>
                         <Text
-                          style={[styles.jobTrigger, { color: tokens.textTertiary }]}
+                          accessibilityLiveRegion={notice ? 'polite' : undefined}
+                          style={[
+                            styles.jobTrigger,
+                            { color: notice?.failed ? tokens.danger : tokens.textTertiary },
+                          ]}
                           numberOfLines={1}
                         >
-                          {nextRunLabel(job)}
+                          {notice ? notice.text : scheduleLine(job)}
                         </Text>
                       </PressableHighlight>
                       <Switch
@@ -315,17 +436,6 @@ export default function AutomationScreen() {
               title={strings.automation.emptyTitle}
               hint={strings.automation.emptyHint}
               inline={suggestedRows.length > 0}
-              action={
-                roster.length === 0
-                  ? {
-                      label: strings.automation.retry,
-                      onPress: () => {
-                        void load();
-                      },
-                      testID: 'automation-retry',
-                    }
-                  : undefined
-              }
             />
           ) : null}
           {loaded && suggestedRows.length > 0 ? (
@@ -367,6 +477,7 @@ export default function AutomationScreen() {
         visible={builderOpen}
         onClose={() => setBuilderOpen(false)}
         agents={roster.map(s => s.agent)}
+        timezone={timezone}
         onCreated={() => {
           void load();
         }}
@@ -376,14 +487,19 @@ export default function AutomationScreen() {
         visible={jobActions !== null}
         title={jobActions ? jobTitle(jobActions.job) : ''}
         items={[
-          {
-            label: strings.automation.runNow,
-            onPress: () => {
-              if (jobActions) {
-                runNow(jobActions.agent.agent_id, jobActions.job);
-              }
-            },
-          },
+          // Hidden while that job's run is starting, so it cannot fire twice.
+          ...(jobActions && startingIds.has(jobActions.job.id)
+            ? []
+            : [
+                {
+                  label: strings.automation.runNow,
+                  onPress: () => {
+                    if (jobActions) {
+                      runNow(jobActions.agent.agent_id, jobActions.job);
+                    }
+                  },
+                },
+              ]),
           {
             label: strings.automation.delete,
             destructive: true,

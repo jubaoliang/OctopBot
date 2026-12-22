@@ -1,71 +1,53 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
 
 import { formatDeviceToolCall } from '@/core/device-tool-summary';
-import { deviceToolRegisterPayload, dispatchDeviceTool } from '@/core/device-tools';
-import { useSessionSocket } from '@/features/session-socket-context';
-import { useCalendarSync } from '@/features/calendar-sync-context';
 import {
-  DeviceToolsContext,
-  type DeviceConfirmRequest,
-  type DeviceToolsValue,
-} from '@/features/device-tools-context';
+  consentedDeviceTools,
+  deviceToolRegisterPayload,
+  dispatchDeviceTool,
+} from '@/core/device-tools';
+import { useAuthStore } from '@/store/auth-store';
+import { useCalendarSyncStore } from '@/store/calendar-sync-store';
+import {
+  bindDeviceToolsStrings,
+  clearDeviceToolTimers,
+  useDeviceTools,
+  useDeviceToolsStore,
+} from '@/store/device-tools-store';
+import { useSessionSocketStore } from '@/store/session-socket-store';
 import { useI18n } from '@/i18n/I18nProvider';
 import { buildDeviceTools } from '@/platform/device-tools';
 import { haptics } from '@/platform/haptics';
 
+export { useDeviceTools };
+export type { DeviceConfirmRequest, DeviceToolsValue } from '@/store/device-tools-store';
+
 /**
- * The device presence node: one persistent authenticated socket per user on
- * which this phone advertises its consented device tools. ANY of the user's
- * sessions (web, desktop, mobile) can then delegate a tool call here; reads
- * execute immediately, writes/actions park for an INLINE approval card in
- * the owning thread's transcript (the thread screen renders it via the HITL
- * card mechanism — never a popup).
+ * Device presence: advertise consented tools and park write/actions for
+ * inline approval.
  */
-export function DeviceToolsProvider({ children }: { children: ReactNode }) {
+export function DeviceToolsBootstrap({ children }: { children: ReactNode }) {
   const { t: strings } = useI18n();
-  const { consent } = useCalendarSync();
-  const { status, send, subscribe } = useSessionSocket();
-  const [pending, setPending] = useState<DeviceConfirmRequest | null>(null);
+  const consent = useCalendarSyncStore(s => s.consent);
+  const user = useAuthStore(s => s.user);
+  const status = useSessionSocketStore(s => s.status);
+  const send = useSessionSocketStore(s => s.send);
+  const subscribe = useSessionSocketStore(s => s.subscribe);
 
   const stringsRef = useRef(strings);
   useEffect(() => {
     stringsRef.current = strings;
+    bindDeviceToolsStrings({
+      timedOut: strings.deviceTools.timedOut,
+      cancelled: strings.deviceTools.cancelled,
+    });
   }, [strings]);
 
-  const copy = useMemo(
-    () => ({
-      title: strings.deviceTools.confirmTitle,
-      message: (url: string) => url,
-      cancel: strings.deviceTools.cancel,
-      open: strings.deviceTools.approve,
-    }),
-    [strings],
-  );
-
-  const tools = useMemo(() => {
-    const all = buildDeviceTools(copy);
-    return all.filter(tool => {
-      if (tool.name.startsWith('calendar.')) {
-        return consent.calendar;
-      }
-      if (tool.name === 'contacts.search') {
-        return consent.contacts;
-      }
-      if (tool.name === 'sms.read' || tool.name === 'sms.send') {
-        return consent.sms;
-      }
-      return consent.actions;
-    });
-  }, [consent, copy]);
+  const tools = useMemo(() => consentedDeviceTools(buildDeviceTools(), consent), [consent]);
   const toolsRef = useRef(tools);
   useEffect(() => {
     toolsRef.current = tools;
   }, [tools]);
-
-  const pendingRef = useRef(pending);
-  useEffect(() => {
-    pendingRef.current = pending;
-  }, [pending]);
 
   const sendResult = useCallback(
     (callId: string, result: { output?: unknown; error?: string }) => {
@@ -85,6 +67,34 @@ export function DeviceToolsProvider({ children }: { children: ReactNode }) {
     },
     [sendResult],
   );
+
+  useEffect(() => {
+    useDeviceToolsStore.getState().setExecuteCall((callId, name, input) => {
+      haptics.selection();
+      void execute(callId, name, input);
+    });
+  }, [execute]);
+
+  useEffect(() => {
+    return () => {
+      clearDeviceToolTimers();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (user) {
+      return;
+    }
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) {
+        useDeviceToolsStore.getState().resetQueue();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
 
   const handleFrame = useCallback(
     (frame: { type: string; [key: string]: unknown }) => {
@@ -108,13 +118,14 @@ export function DeviceToolsProvider({ children }: { children: ReactNode }) {
           frame.input,
           stringsRef.current.deviceTools.card,
         );
-        setPending({
+        useDeviceToolsStore.getState().enqueue({
           callId,
           name,
           input: frame.input,
           summary: text.summary,
           detail: text.detail,
           threadId: typeof frame.thread_id === 'string' ? frame.thread_id : null,
+          agentId: typeof frame.agent_id === 'string' ? frame.agent_id : null,
         });
       } else {
         void execute(callId, name, frame.input);
@@ -127,8 +138,6 @@ export function DeviceToolsProvider({ children }: { children: ReactNode }) {
     handleFrameRef.current = handleFrame;
   }, [handleFrame]);
 
-  // Routed calls arrive on the shared session socket; reconnect/heartbeat and
-  // foreground resume are owned by SessionSocketProvider.
   useEffect(
     () =>
       subscribe(frame => {
@@ -139,36 +148,14 @@ export function DeviceToolsProvider({ children }: { children: ReactNode }) {
     [subscribe],
   );
 
-  // (Re)advertise the consented tool set on open and whenever consent changes.
   useEffect(() => {
     if (status === 'open') {
       send({ type: 'device_tools.register', tools: deviceToolRegisterPayload(tools) });
     }
   }, [status, tools, send]);
 
-  const approve = useCallback(() => {
-    const request = pendingRef.current;
-    if (!request) {
-      return;
-    }
-    setPending(null);
-    haptics.selection();
-    void execute(request.callId, request.name, request.input);
-  }, [execute]);
-
-  const cancel = useCallback(() => {
-    const request = pendingRef.current;
-    if (!request) {
-      return;
-    }
-    setPending(null);
-    sendResult(request.callId, { error: stringsRef.current.deviceTools.cancelled });
-  }, [sendResult]);
-
-  const value = useMemo<DeviceToolsValue>(
-    () => ({ pending, approve, cancel, online: status === 'open' }),
-    [pending, approve, cancel, status],
-  );
-
-  return <DeviceToolsContext.Provider value={value}>{children}</DeviceToolsContext.Provider>;
+  return children;
 }
+
+/** @deprecated Use DeviceToolsBootstrap — kept for import path stability during migration. */
+export const DeviceToolsProvider = DeviceToolsBootstrap;

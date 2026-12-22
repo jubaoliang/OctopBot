@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { ChevronLeft, MessageSquarePlus } from 'lucide-react-native';
+import { ChevronLeft, MessageSquarePlus, Phone } from 'lucide-react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { ReactNode } from 'react';
 
 import { IconButton } from '@/components/IconButton';
@@ -8,7 +9,7 @@ import { IconHamburger, IconKebab, LogoHeader } from '@/components/icons';
 import { OverflowMenu, type OverflowMenuItem } from '@/components/OverflowMenu';
 import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
-import { layout, typeScale, useTokens } from '@/theme';
+import { layout, typeScale, useReadableGutters, useTokens } from '@/theme';
 
 interface AppHeaderProps {
   /** Center content: app logo (default) or title + optional subtitle. */
@@ -31,6 +32,9 @@ interface AppHeaderProps {
   composeLabel?: string;
   /** Glyph for the trailing action; keep it consistent with composeLabel. */
   composeIcon?: ReactNode;
+  /** Phone button ahead of the other trailing actions (a voice call). */
+  onCall?: () => void;
+  callLabel?: string;
 }
 
 /**
@@ -50,13 +54,20 @@ export function AppHeader({
   onCompose,
   composeLabel,
   composeIcon,
+  onCall,
+  callLabel,
 }: AppHeaderProps) {
   const t = useTokens();
   const { t: strings } = useI18n();
+  const insets = useSafeAreaInsets();
   const [menuOpen, setMenuOpen] = useState(false);
 
   const items = moreItems ?? [];
   const showMore = Boolean(onMore) || items.length > 0;
+  // Every trailing button past the first gets a spacer beside the leading
+  // one, so the title stays centered.
+  const trailingCount = [onCall, showMore || undefined, onCompose].filter(Boolean).length;
+  const spacers = Math.max(0, trailingCount - 1);
 
   const openMore = () => {
     if (onMore) {
@@ -68,16 +79,28 @@ export function AppHeader({
   };
 
   return (
-    <View style={styles.header}>
-      {onBack ? (
-        <IconButton label={strings.a11y.back} testID="header-back" onPress={onBack}>
-          <ChevronLeft size={26} color={t.textBody} />
-        </IconButton>
-      ) : (
-        <IconButton label={strings.a11y.menu} testID="header-menu" onPress={onMenu}>
-          <IconHamburger width={20} height={20} color={t.textBody} />
-        </IconButton>
-      )}
+    <View
+      style={[
+        styles.header,
+        // Bar buttons stay at the window edges (not the reading column) but
+        // clear a landscape cutout or side navigation bar.
+        { paddingLeft: BAR_INSET + insets.left, paddingRight: BAR_INSET + insets.right },
+      ]}
+    >
+      <View style={styles.side}>
+        {onBack ? (
+          <IconButton label={strings.a11y.back} testID="header-back" onPress={onBack}>
+            <ChevronLeft size={26} color={t.textBody} />
+          </IconButton>
+        ) : (
+          <IconButton label={strings.a11y.menu} testID="header-menu" onPress={onMenu}>
+            <IconHamburger width={20} height={20} color={t.textBody} />
+          </IconButton>
+        )}
+        {Array.from({ length: spacers }, (_, index) => (
+          <View key={index} style={styles.trailingSpacer} />
+        ))}
+      </View>
 
       {title ? (
         <View style={styles.titleStack}>
@@ -105,18 +128,32 @@ export function AppHeader({
         </View>
       )}
 
-      {onCompose ? (
-        <IconButton
-          label={composeLabel ?? strings.a11y.compose}
-          testID="header-compose"
-          onPress={onCompose}
-        >
-          {composeIcon ?? <MessageSquarePlus size={21} color={t.textBody} />}
-        </IconButton>
-      ) : showMore ? (
-        <IconButton label={strings.a11y.more} testID="header-more" onPress={openMore}>
-          <IconKebab width={20} height={20} color={t.textBody} />
-        </IconButton>
+      {trailingCount > 0 ? (
+        <View style={styles.side}>
+          {onCall ? (
+            <IconButton
+              label={callLabel ?? strings.call.start}
+              testID="header-call"
+              onPress={onCall}
+            >
+              <Phone size={20} color={t.textBody} />
+            </IconButton>
+          ) : null}
+          {showMore ? (
+            <IconButton label={strings.a11y.more} testID="header-more" onPress={openMore}>
+              <IconKebab width={20} height={20} color={t.textBody} />
+            </IconButton>
+          ) : null}
+          {onCompose ? (
+            <IconButton
+              label={composeLabel ?? strings.a11y.compose}
+              testID="header-compose"
+              onPress={onCompose}
+            >
+              {composeIcon ?? <MessageSquarePlus size={21} color={t.textBody} />}
+            </IconButton>
+          ) : null}
+        </View>
       ) : (
         // Same footprint as the button, so the title stays centered.
         <View style={styles.trailingSpacer} />
@@ -156,8 +193,10 @@ export function LargeTitle({
   action?: ReactNode;
 }) {
   const t = useTokens();
+  // Lines up with the content column below it on wide windows.
+  const gutters = useReadableGutters();
   return (
-    <View style={styles.largeTitleRow}>
+    <View style={[styles.largeTitleRow, gutters]}>
       <View style={styles.largeTitleText}>
         <Text
           accessibilityRole="header"
@@ -191,6 +230,10 @@ const styles = StyleSheet.create({
   },
   titleStack: {
     flex: 1,
+    alignItems: 'center',
+  },
+  side: {
+    flexDirection: 'row',
     alignItems: 'center',
   },
   trailingSpacer: {

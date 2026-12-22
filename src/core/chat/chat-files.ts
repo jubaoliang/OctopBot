@@ -13,7 +13,13 @@ import type { HistoryMessage, TurnAttachment } from '../api/types';
 
 /** What a file card's glyph says about the file. */
 export type FileKind =
-  'pdf' | 'word' | 'spreadsheet' | 'presentation' | 'archive' | 'image' | 'other';
+  | 'pdf'
+  | 'word'
+  | 'spreadsheet'
+  | 'presentation'
+  | 'archive'
+  | 'image'
+  | 'other';
 
 /** One file under an assistant reply. */
 export interface ChatFile {

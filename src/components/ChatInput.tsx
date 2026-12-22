@@ -1,39 +1,66 @@
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  useWindowDimensions,
+} from 'react-native';
+import {
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type ComponentRef,
+  type ReactNode,
+  type Ref,
+  type RefObject,
+} from 'react';
 import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated';
 import { Svg, Path, Rect } from 'react-native-svg';
-import { File, X } from 'lucide-react-native';
+import { AudioLines, File, RotateCw, X } from 'lucide-react-native';
 
 import { IconButton } from '@/components/IconButton';
 import { IconMic } from '@/components/icons';
+import { PressableScale } from '@/components/PressableScale';
 import { AttachButton } from '@/platform/attach-button';
+import type { ComposerMenuItem } from '@/platform/attach-button.types';
 import type { AttachSource, PendingAttachment } from '@/core/api/attachments';
 import type { TurnAttachment } from '@/core/api/types';
 import { useVoiceInput } from '@/features/useVoiceInput';
+import { composerDrafts } from '@/features/composer-drafts';
 import { useI18n } from '@/i18n/I18nProvider';
 import { INPUT_TEXT_METRICS } from '@/platform/font-metrics';
+import { GlassSurface } from '@/platform/glass';
 import { haptics } from '@/platform/haptics';
 import { RemoteImage } from '@/platform/remote-image';
 import { EASE_OUT, continuousCorners, layout, motion, radius, typeScale, useTokens } from '@/theme';
 import { SYSTEM_CHROME } from '@/platform/system-chrome';
+import { composerMaxHeight } from '@/utils/composer-metrics';
+
+export interface ChatInputHandle {
+  draft: () => string;
+  fill: (next: string) => void;
+}
 
 interface ChatInputProps {
   /**
    * Composing state swaps the stop/send button (per design). Attachments
    * are the already-uploaded chips; omitted for a text-only send.
    */
-  /**
-   * Return false to keep the draft in the field (the queue is full).
-   * Anything else clears the field.
-   */
-  onSend?: (text: string, attachments?: TurnAttachment[]) => void | boolean;
+  onSend?: (text: string, attachments?: TurnAttachment[]) => void;
   /** Leading + opens a source chooser, then calls this. Omit to hide the button. */
   onPickImages?: (source: AttachSource) => void;
   /** Chips above the field; the screen owns upload state. */
   pendingAttachments?: PendingAttachment[];
   onRemovePending?: (id: string) => void;
+  /** Tapping a failed chip uploads it again. Omit and failed chips only show the hint. */
+  onRetryPending?: (id: string) => void;
   /** Shown while a turn is streaming — cancels the active turn. */
   onStop?: () => void;
+  /** A stop is in flight: stop shows a busy spinner and ignores further taps. */
+  stopping?: boolean;
   /**
    * A reply is running. The field stays editable and send still sends (the
    * screen queues the draft). Stop takes the trailing slot while the field
@@ -45,12 +72,23 @@ interface ChatInputProps {
   /** Seeds the field as an editable draft (suggestion-pill templates) and
    * focuses it so the user can complete the prompt before sending. */
   initialText?: string;
+  /** Persists the unsent draft per conversation across reloads. */
+  draftKey?: string;
   /**
    * Puts text back into the field. `token` changes on every restore so the
    * same words can return twice.
    */
   restoreToken?: number;
   restoreText?: string;
+  ref?: Ref<ChatInputHandle>;
+  /** Opens hands-free voice conversation over the current thread. */
+  onVoiceMode?: () => void;
+  /** Conversation settings listed in the "+" menu under the attach sources. */
+  menuItems?: readonly ComposerMenuItem[];
+  /** The settings' sheets (modals; nothing is drawn inline). */
+  options?: ReactNode;
+  /** Lets the screen focus the field (e.g. to keep refining a plan). */
+  inputRef?: RefObject<ComponentRef<typeof TextInput> | null>;
 }
 
 // Module scope: layout-animation builders are not rebuilt per render. Only
@@ -77,20 +115,64 @@ const INPUT_PAD_V = 3;
 export function ChatInput({
   onSend,
   onStop,
+  stopping = false,
   streaming = false,
   canSend = true,
   onPickImages,
   pendingAttachments,
   onRemovePending,
+  onRetryPending,
   initialText,
+  draftKey,
   restoreToken = 0,
   restoreText = '',
+  ref,
+  onVoiceMode,
+  menuItems,
+  options,
+  inputRef,
 }: ChatInputProps) {
   const t = useTokens();
   const { t: strings } = useI18n();
   const reduceMotion = useReducedMotion();
-  const [text, setText] = useState(initialText ?? '');
+  // Dynamic Type scales the lines inside the field, so its cap scales too.
+  const { fontScale, height: windowHeight } = useWindowDimensions();
+  const inputMaxHeight = composerMaxHeight({
+    lineHeight: LINE_HEIGHT,
+    fontScale,
+    windowHeight,
+    padding: INPUT_PAD_V,
+  });
+  const [text, setText] = useState(
+    () => initialText ?? (draftKey ? composerDrafts.get(draftKey) : ''),
+  );
+  // Set once the user (or a seed) has put text in the field, so a draft that
+  // finishes loading late never overwrites it.
+  const edited = useRef(initialText !== undefined);
   const [appliedRestore, setAppliedRestore] = useState(0);
+
+  const updateText = (next: string) => {
+    edited.current = true;
+    setText(next);
+    if (draftKey) {
+      composerDrafts.set(draftKey, next);
+    }
+  };
+
+  useEffect(() => {
+    if (!draftKey || composerDrafts.hydrated()) {
+      return;
+    }
+    let cancelled = false;
+    void composerDrafts.whenHydrated().then(() => {
+      if (!cancelled && !edited.current) {
+        setText(composerDrafts.get(draftKey));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [draftKey]);
   const baseBeforeVoice = useRef('');
   // A withdrawn or edited draft comes back through a new token. Adjusting
   // state during render is how a prop change resets the field without an effect.
@@ -106,6 +188,21 @@ export function ChatInput({
     }
     baseBeforeVoice.current = restoreText;
   }, [restoreToken, restoreText]);
+  const internalInputRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const fieldRef = inputRef ?? internalInputRef;
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      draft: () => text,
+      fill: next => {
+        setText(next);
+        baseBeforeVoice.current = next;
+        fieldRef.current?.focus();
+      },
+    }),
+    [fieldRef, text],
+  );
   const pending = pendingAttachments ?? [];
   const hasPending = pending.length > 0;
   const uploading = pending.some(item => item.status === 'uploading');
@@ -137,25 +234,33 @@ export function ChatInput({
   });
 
   const submit = () => {
-    if (!composing || !canSend || !attachmentsReady || voice.busy) {
+    if (!composing || !canSend || !attachmentsReady || streaming || voice.busy) {
       return;
     }
     haptics.impact('light');
     const ready = pending.flatMap(item => (item.attachment ? [item.attachment] : []));
-    const accepted = onSend?.(text.trim(), ready.length > 0 ? ready : undefined);
-    if (accepted === false) {
-      return;
-    }
+    onSend?.(text.trim(), ready.length > 0 ? ready : undefined);
     setText('');
+    if (draftKey) {
+      composerDrafts.clear(draftKey);
+    }
     baseBeforeVoice.current = '';
   };
 
   const stop = () => {
+    // A repeated tap while the stop is in flight does nothing, so it gets no haptic.
+    if (stopping) {
+      return;
+    }
     haptics.impact('medium');
     onStop?.();
   };
 
   const onMic = () => {
+    // The tap is ignored while a recording is being transcribed.
+    if (voice.transcribing && !voice.recording) {
+      return;
+    }
     haptics.impact('light');
     voice.toggle();
   };
@@ -163,19 +268,23 @@ export function ChatInput({
   const swapEntering = reduceMotion ? undefined : SWAP_IN;
 
   const trailing = (() => {
-    // While a reply runs, typed text still gets a send button; stop moves
-    // beside it so cancelling stays one tap away.
-    if (streaming && (!composing || voice.busy)) {
+    if (streaming) {
       return (
         <Animated.View key="stop" entering={swapEntering}>
           <IconButton
-            label={strings.a11y.stop}
+            label={stopping ? strings.a11y.stopping : strings.a11y.stop}
             testID="composer-stop"
             size={GLYPH_FRAME}
+            disabled={stopping}
+            busy={stopping}
             onPress={stop}
           >
             <View style={[styles.sendDisc, { backgroundColor: t.textPrimary }]}>
-              <StopGlyph color={t.textInverse} />
+              {stopping ? (
+                <ActivityIndicator size="small" color={t.textInverse} />
+              ) : (
+                <StopGlyph color={t.textInverse} />
+              )}
             </View>
           </IconButton>
         </Animated.View>
@@ -185,9 +294,10 @@ export function ChatInput({
       return (
         <Animated.View key="mic-active" entering={swapEntering}>
           <IconButton
-            label={strings.a11y.voice}
+            label={voice.recording ? strings.a11y.stopVoice : strings.a11y.voice}
             testID="composer-voice"
             size={GLYPH_FRAME}
+            busy={voice.transcribing}
             onPress={onMic}
           >
             <View style={[styles.sendDisc, { backgroundColor: t.danger }]}>
@@ -202,13 +312,19 @@ export function ChatInput({
         <Animated.View key="send" entering={swapEntering} style={styles.trailingPair}>
           {streaming ? (
             <IconButton
-              label={strings.a11y.stop}
+              label={stopping ? strings.a11y.stopping : strings.a11y.stop}
               testID="composer-stop"
               size={GLYPH_FRAME}
+              disabled={stopping}
+              busy={stopping}
               onPress={stop}
             >
               <View style={[styles.sendDisc, { backgroundColor: t.fill }]}>
-                <StopGlyph color={t.textPrimary} />
+                {stopping ? (
+                  <ActivityIndicator size="small" color={t.textPrimary} />
+                ) : (
+                  <StopGlyph color={t.textPrimary} />
+                )}
               </View>
             </IconButton>
           ) : null}
@@ -235,7 +351,7 @@ export function ChatInput({
       return null;
     }
     return (
-      <Animated.View key="mic" entering={swapEntering}>
+      <Animated.View key="mic" entering={swapEntering} style={styles.trailingPair}>
         <IconButton
           label={strings.a11y.voice}
           testID="composer-voice"
@@ -244,20 +360,42 @@ export function ChatInput({
         >
           <IconMic width={22} height={22} color={t.textSecondary} />
         </IconButton>
+        {/* Voice mode is the one filled disc, after the mic. */}
+        {onVoiceMode ? (
+          <IconButton
+            label={strings.voiceMode.open}
+            testID="composer-voice-mode"
+            size={GLYPH_FRAME}
+            onPress={() => {
+              haptics.impact('light');
+              onVoiceMode();
+            }}
+          >
+            <View style={[styles.sendDisc, { backgroundColor: t.textPrimary }]}>
+              <AudioLines size={16} strokeWidth={2.5} color={t.textInverse} />
+            </View>
+          </IconButton>
+        ) : null}
       </Animated.View>
     );
   })();
 
   return (
-    <View
-      style={[
-        styles.card,
+    <GlassSurface
+      glassStyle="regular"
+      interactive
+      style={[styles.card, SYSTEM_CHROME ? styles.cardSystem : null]}
+      fallbackStyle={
         SYSTEM_CHROME
-          ? null
-          : { backgroundColor: t.surface, shadowColor: t.shadow, shadowOpacity: 1 },
-        SYSTEM_CHROME ? styles.cardSystem : null,
-      ]}
+          ? {
+              backgroundColor: t.surface,
+              borderColor: t.borderSubtle,
+              shadowColor: t.shadowSoft,
+            }
+          : { backgroundColor: t.surface, shadowColor: t.shadow, shadowOpacity: 1 }
+      }
     >
+      {options}
       {hasPending ? (
         <ScrollView
           horizontal
@@ -280,21 +418,34 @@ export function ChatInput({
                     : undefined
               }
               onRemove={onRemovePending}
+              onRetry={onRetryPending}
+              retryLabel={strings.attachments.retryUpload(item.filename)}
             />
           ))}
         </ScrollView>
       ) : null}
-      <View style={styles.bar}>
-        {onPickImages ? <AttachButton onPick={onPickImages} disabled={voice.busy} /> : null}
-        <View
-          style={[
-            styles.inputWrap,
-            SYSTEM_CHROME ? styles.inputWrapSystem : null,
-            SYSTEM_CHROME ? { backgroundColor: t.fill } : null,
-          ]}
+      {failed ? (
+        // Says why send is dimmed while a failed chip is still in the tray.
+        <Text
+          testID="composer-failed-hint"
+          accessibilityLiveRegion="polite"
+          style={[styles.failedHint, { color: t.textSecondary }]}
         >
+          {strings.attachments.failedHint}
+        </Text>
+      ) : null}
+      <View style={styles.bar}>
+        {onPickImages || (menuItems && menuItems.length > 0) ? (
+          <AttachButton
+            onPick={onPickImages}
+            settings={menuItems}
+            disabled={streaming || voice.busy}
+          />
+        ) : null}
+        <View style={[styles.inputWrap, SYSTEM_CHROME ? styles.inputWrapSystem : null]}>
           <TextInput
-            style={[styles.input, { color: t.textBody }]}
+            ref={fieldRef}
+            style={[styles.input, { color: t.textBody, maxHeight: inputMaxHeight }]}
             // Android reserves extra font padding above and below the line, so
             // the box measured for one line is taller than the line itself and
             // the placeholder gets clipped. The prop is native-only and missing
@@ -305,26 +456,23 @@ export function ChatInput({
                 ? strings.voice.listening
                 : voice.transcribing
                   ? strings.voice.transcribing
-                  : streaming
-                    ? strings.chat.queuePlaceholder
-                    : strings.chatHome.inputPlaceholder
+                  : strings.chatHome.inputPlaceholder
             }
             placeholderTextColor={t.textPlaceholder}
             selectionColor={t.accent}
             value={text}
-            onChangeText={setText}
+            onChangeText={updateText}
+            // Return adds a line, as in Messages; the send button sends.
             multiline
-            returnKeyType="send"
-            submitBehavior="submit"
+            submitBehavior="newline"
             autoFocus={!!initialText}
             editable={!voice.busy}
-            onSubmitEditing={submit}
             testID="composer-input"
           />
         </View>
         {trailing ? <View style={styles.trailingSlot}>{trailing}</View> : null}
       </View>
-    </View>
+    </GlassSurface>
   );
 }
 /** Thumbnail chip with upload state overlay and a remove control. */
@@ -333,11 +481,15 @@ function PendingChip({
   removeLabel,
   statusLabel,
   onRemove,
+  onRetry,
+  retryLabel,
 }: {
   item: PendingAttachment;
   removeLabel: string;
   statusLabel?: string;
   onRemove?: (id: string) => void;
+  onRetry?: (id: string) => void;
+  retryLabel: string;
 }) {
   const t = useTokens();
   return (
@@ -375,7 +527,20 @@ function PendingChip({
           <ActivityIndicator color={t.textInverse} />
         </View>
       ) : null}
-      {item.status === 'failed' ? (
+      {item.status === 'failed' && onRetry ? (
+        <PressableScale
+          accessibilityRole="button"
+          accessibilityLabel={retryLabel}
+          testID={`composer-pending-retry-${item.id}`}
+          onPress={() => {
+            haptics.selection();
+            onRetry(item.id);
+          }}
+          style={[styles.thumbOverlay, { backgroundColor: t.dangerSoft }]}
+        >
+          <RotateCw size={20} color={t.danger} />
+        </PressableScale>
+      ) : item.status === 'failed' ? (
         <View style={[styles.thumbOverlay, { backgroundColor: t.dangerSoft }]}>
           <Text style={[styles.failedMark, { color: t.danger }]}>!</Text>
         </View>
@@ -431,11 +596,13 @@ const styles = StyleSheet.create({
     elevation: 2,
   },
   cardSystem: {
-    // No card: the composer is a strip on the system background, and the
-    // field itself carries the fill, the way a native message composer does.
-    backgroundColor: 'transparent',
-    shadowOpacity: 0,
-    shadowRadius: 0,
+    // One capsule holds "+", the field and the voice controls, the way the
+    // system's own message composers read: no field-in-a-strip.
+    borderRadius: 26,
+    borderWidth: StyleSheet.hairlineWidth,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 1,
+    shadowRadius: 16,
     elevation: 0,
   },
   inputWrap: {
@@ -443,7 +610,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: 18,
     ...continuousCorners,
-    paddingHorizontal: SYSTEM_CHROME ? 12 : 0,
+    paddingHorizontal: SYSTEM_CHROME ? 2 : 0,
   },
   inputWrapSystem: {
     // The pill keeps its 44pt frame whatever the field's line count; the text
@@ -455,17 +622,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     // Buttons stay on the last line while the field grows upward.
     alignItems: 'flex-end',
-    gap: 8,
+    gap: SYSTEM_CHROME ? 4 : 8,
     minHeight: 48,
-    paddingHorizontal: 10,
-    paddingVertical: 10,
-  },
-  trailingPair: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    // Each 28pt glyph is padded to a 44pt target with hitSlop; this gap keeps
-    // the two targets from overlapping.
-    gap: layout.hitTarget - GLYPH_FRAME,
+    paddingHorizontal: SYSTEM_CHROME ? 6 : 10,
+    paddingVertical: SYSTEM_CHROME ? 4 : 10,
   },
   trailingSlot: {
     // On the system composer the field is a filled 44pt pill with a 28pt glyph
@@ -475,6 +635,12 @@ const styles = StyleSheet.create({
     alignSelf: 'stretch',
     justifyContent: 'flex-end',
     paddingBottom: SYSTEM_CHROME ? 8 : 0,
+    paddingRight: SYSTEM_CHROME ? 6 : 0,
+  },
+  trailingPair: {
+    flexDirection: 'row',
+    // Two 28pt glyphs, each padded to 44pt: the gap keeps the targets apart.
+    gap: layout.hitTarget - GLYPH_FRAME,
   },
   chips: {
     flexGrow: 0,
@@ -521,6 +687,11 @@ const styles = StyleSheet.create({
   failedMark: {
     ...typeScale.headline,
   },
+  failedHint: {
+    ...typeScale.footnote,
+    paddingHorizontal: 12,
+    paddingTop: 6,
+  },
   chipRemove: {
     position: 'absolute',
     top: -6,
@@ -539,8 +710,7 @@ const styles = StyleSheet.create({
     flexGrow: 0,
     flexShrink: 0,
     ...typeScale.body,
-    // Five lines of body text, then the field scrolls.
-    maxHeight: LINE_HEIGHT * 5 + 2 * INPUT_PAD_V,
+    // maxHeight is set per render from the font scale (composerMaxHeight).
     minHeight: GLYPH_FRAME,
     paddingTop: INPUT_PAD_V,
     paddingBottom: INPUT_PAD_V,

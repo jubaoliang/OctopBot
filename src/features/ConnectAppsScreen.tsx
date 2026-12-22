@@ -4,15 +4,22 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { CalendarDays, ChevronRight, MessageSquare, Phone, Users } from 'lucide-react-native';
 
-import { AppHeader } from '@/components/AppHeader';
 import { PressableHighlight } from '@/components/PressableHighlight';
-import { useTabBarFootprint } from '@/platform/tab-bar';
 import { useCalendarSync } from '@/features/calendar-sync-context';
 import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
 import { openAppSettings } from '@/platform/linking';
+import { useTabBarFootprint } from '@/platform/tab-bar';
+import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { telephony } from '@/platform/telephony';
-import { continuousCorners, layout, radius, typeScale, useTokens } from '@/theme';
+import {
+  continuousCorners,
+  layout,
+  radius,
+  typeScale,
+  useTokens,
+  useReadableGutters,
+} from '@/theme';
 
 /**
  * Connect apps — per-capability consent for the device tools this phone
@@ -26,6 +33,7 @@ export function ConnectAppsScreen() {
   const { t: strings } = useI18n();
   const router = useRouter();
   const tabBarFootprint = useTabBarFootprint();
+  const gutters = useReadableGutters();
   const { consent, setConsent, permission, contactsPermission, smsPermission, calendars } =
     useCalendarSync();
 
@@ -39,19 +47,10 @@ export function ConnectAppsScreen() {
 
   return (
     <View style={[styles.screen, { backgroundColor: tokens.bg }]}>
-      <SafeAreaView edges={['top']} style={styles.safe}>
-        <AppHeader
-          title={strings.connectApps.title}
-          onBack={() => {
-            if (router.canGoBack()) {
-              router.back();
-            } else {
-              router.replace('/chat');
-            }
-          }}
-        />
+      <SafeAreaView edges={TOP_EDGES} style={styles.safe}>
+        <ScreenHeader title={strings.connectApps.title} onBack={() => router.back()} />
         <ScrollView
-          contentContainerStyle={[styles.content, { paddingBottom: tabBarFootprint + 24 }]}
+          contentContainerStyle={[styles.content, gutters, { paddingBottom: tabBarFootprint + 24 }]}
           showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}
         >
@@ -78,6 +77,7 @@ export function ConnectAppsScreen() {
               <Switch
                 accessibilityRole="switch"
                 accessibilityLabel={strings.connectApps.calendar}
+                accessibilityHint={strings.connectApps.calendarScope}
                 value={consent.calendar}
                 onValueChange={next => toggle({ calendar: next })}
                 trackColor={{ true: tokens.accent, false: tokens.overlayPressed }}
@@ -128,13 +128,14 @@ export function ConnectAppsScreen() {
                 <Text style={[styles.cardName, { color: tokens.textPrimary }]}>
                   {strings.connectApps.contacts}
                 </Text>
-                <Text style={[styles.cardScope, { color: tokens.textSecondary }]} numberOfLines={2}>
+                <Text style={[styles.cardScope, { color: tokens.textSecondary }]}>
                   {strings.connectApps.contactsScope}
                 </Text>
               </View>
               <Switch
                 accessibilityRole="switch"
                 accessibilityLabel={strings.connectApps.contacts}
+                accessibilityHint={strings.connectApps.contactsScope}
                 value={consent.contacts}
                 onValueChange={next => toggle({ contacts: next })}
                 trackColor={{ true: tokens.accent, false: tokens.overlayPressed }}
@@ -178,16 +179,14 @@ export function ConnectAppsScreen() {
                   <Text style={[styles.cardName, { color: tokens.textPrimary }]}>
                     {strings.connectApps.sms}
                   </Text>
-                  <Text
-                    style={[styles.cardScope, { color: tokens.textSecondary }]}
-                    numberOfLines={2}
-                  >
+                  <Text style={[styles.cardScope, { color: tokens.textSecondary }]}>
                     {strings.connectApps.smsScope}
                   </Text>
                 </View>
                 <Switch
                   accessibilityRole="switch"
                   accessibilityLabel={strings.connectApps.sms}
+                  accessibilityHint={strings.connectApps.smsScope}
                   value={consent.sms}
                   onValueChange={next => toggle({ sms: next })}
                   trackColor={{ true: tokens.accent, false: tokens.overlayPressed }}
@@ -231,13 +230,14 @@ export function ConnectAppsScreen() {
                 <Text style={[styles.cardName, { color: tokens.textPrimary }]}>
                   {strings.connectApps.phone}
                 </Text>
-                <Text style={[styles.cardScope, { color: tokens.textSecondary }]} numberOfLines={2}>
+                <Text style={[styles.cardScope, { color: tokens.textSecondary }]}>
                   {strings.connectApps.phoneScope}
                 </Text>
               </View>
               <Switch
                 accessibilityRole="switch"
                 accessibilityLabel={strings.connectApps.phone}
+                accessibilityHint={strings.connectApps.phoneScope}
                 value={consent.actions}
                 onValueChange={next => toggle({ actions: next })}
                 trackColor={{ true: tokens.accent, false: tokens.overlayPressed }}
@@ -299,7 +299,7 @@ const styles = StyleSheet.create({
   syncRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: layout.hitTarget - 8,
+    minHeight: layout.hitTarget,
     borderRadius: radius.field,
     ...continuousCorners,
     paddingHorizontal: 8,

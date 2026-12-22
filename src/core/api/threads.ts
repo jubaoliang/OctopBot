@@ -1,5 +1,7 @@
 import { turnAttachmentsFromInbound } from './attachments';
+import type { HitlSessionPolicy } from '../chat/hitl-policy';
 import type { HttpClient } from './http';
+import { agentPath } from './paths';
 import type {
   ContentBlock,
   ConversationMode,
@@ -10,23 +12,60 @@ import type {
   TurnAttachment,
 } from './types';
 
+/** History paging: newest-first rows, skipping `offset` (the server has no cursor). */
 export interface HistoryQuery {
   limit?: number;
-  cursor?: string;
+  offset?: number;
 }
 
 export interface ThreadUpdate {
   title?: string;
   pinned?: boolean;
-  model_ref?: string;
+  /** `null` clears the thread's model back to Auto. */
+  model_ref?: string | null;
   reasoning_mode?: ReasoningMode;
+  reasoning_effort?: string | null;
   conversation_mode?: ConversationMode;
+  hitl_policy?: HitlSessionPolicy;
 }
 
 /** New-thread marker returned by create(). */
 export interface CreatedThread {
   thread_id: string;
   session_key: string;
+}
+
+/**
+ * Locator for the reply a fork is cut after. The server reads
+ * `assistant_turns_from_end` first (1 = the newest answer), then
+ * `message_id`, then an exact `content` match.
+ */
+export interface ForkRequest {
+  assistant_turns_from_end: number;
+  content?: string;
+  message_id?: string;
+}
+
+/** The new thread a fork created; the source thread is left unchanged. */
+export interface ForkedThread {
+  thread_id: string;
+  session_key: string;
+  source_thread_id: string;
+  copied_messages: number;
+  title: string | null;
+  last_active: number;
+  created_at: number;
+}
+
+/**
+ * The owner's read-only link to a thread. `share_id` names the public page
+ * (see `sharePageUrl`); there is at most one live link per thread.
+ */
+export interface ThreadShareLink {
+  active: boolean;
+  share_id: string | null;
+  /** Unix seconds. */
+  created_at: number | null;
 }
 
 /** Locally composed outgoing message (text plus optional uploaded attachments). */
@@ -37,6 +76,8 @@ export interface OutgoingMessage {
 
 export interface SendOptions {
   model?: string;
+  reasoning_mode?: ReasoningMode;
+  reasoning_effort?: string;
   conversation_mode?: ConversationMode;
   knowledge_base_ids?: string[];
   delivery?: 'auto' | 'steer' | 'follow_up';
@@ -93,11 +134,11 @@ export class ThreadsApi {
   constructor(private readonly http: HttpClient) {}
 
   list(agentId: string, limit = 50): Promise<ThreadSummary[]> {
-    return this.http.get(`/api/agents/${agentId}/threads?limit=${limit}`);
+    return this.http.get(`${agentPath(agentId)}/threads?limit=${limit}`);
   }
 
   create(agentId: string): Promise<CreatedThread> {
-    return this.http.post(`/api/agents/${agentId}/threads`);
+    return this.http.post(`${agentPath(agentId)}/threads`);
   }
 
   history(agentId: string, threadId: string, query: HistoryQuery = {}): Promise<HistoryPage> {
@@ -105,24 +146,26 @@ export class ThreadsApi {
     if (query.limit !== undefined) {
       params.set('limit', String(query.limit));
     }
-    if (query.cursor !== undefined) {
-      params.set('cursor', query.cursor);
+    if (query.offset !== undefined) {
+      params.set('offset', String(query.offset));
     }
     const qs = params.toString();
-    return this.http.get(`/api/agents/${agentId}/threads/${threadId}/history${qs ? `?${qs}` : ''}`);
+    return this.http.get(
+      `${agentPath(agentId)}/threads/${encodeURIComponent(threadId)}/history${qs ? `?${qs}` : ''}`,
+    );
   }
 
   update(agentId: string, threadId: string, patch: ThreadUpdate): Promise<ThreadSummary> {
-    return this.http.patch(`/api/agents/${agentId}/threads/${threadId}`, patch);
+    return this.http.patch(`${agentPath(agentId)}/threads/${encodeURIComponent(threadId)}`, patch);
   }
 
   remove(agentId: string, threadId: string): Promise<void> {
     // 409 THREAD_TURN_ACTIVE while a turn is streaming — callers surface a retry.
-    return this.http.delete(`/api/agents/${agentId}/threads/${threadId}`);
+    return this.http.delete(`${agentPath(agentId)}/threads/${encodeURIComponent(threadId)}`);
   }
 
   markRead(agentId: string, threadId: string): Promise<void> {
-    return this.http.post(`/api/agents/${agentId}/threads/${threadId}/read`);
+    return this.http.post(`${agentPath(agentId)}/threads/${encodeURIComponent(threadId)}/read`);
   }
 
   /**
@@ -130,17 +173,37 @@ export class ThreadsApi {
    * launch reopens it. Matches the web console's `PATCH …/session`.
    */
   rebind(agentId: string, threadId: string): Promise<{ session_key: string; thread_id: string }> {
-    return this.http.patch(`/api/agents/${agentId}/session`, { thread_id: threadId });
+    return this.http.patch(`${agentPath(agentId)}/session`, { thread_id: threadId });
   }
 
   cancel(agentId: string, threadId: string): Promise<{ thread_id: string; cancelled: boolean }> {
-    return this.http.post(`/api/agents/${agentId}/threads/${threadId}/cancel`);
+    return this.http.post(`${agentPath(agentId)}/threads/${encodeURIComponent(threadId)}/cancel`);
+  }
+
+  /** Copies the conversation through the chosen reply into a new thread (201). */
+  fork(agentId: string, threadId: string, request: ForkRequest): Promise<ForkedThread> {
+    return this.http.post(`/api/agents/${agentId}/threads/${threadId}/fork`, request);
+  }
+
+  /** The live share link, if any. Owner only: a thread shared with you answers 403. */
+  shareStatus(agentId: string, threadId: string): Promise<ThreadShareLink> {
+    return this.http.get(`/api/agents/${agentId}/threads/${threadId}/share`);
+  }
+
+  /** Returns the live link, minting one when there is none. */
+  createShare(agentId: string, threadId: string): Promise<ThreadShareLink> {
+    return this.http.post(`/api/agents/${agentId}/threads/${threadId}/share`, { rotate: false });
+  }
+
+  /** Revokes the live link (204); the old URL stops opening. */
+  revokeShare(agentId: string, threadId: string): Promise<void> {
+    return this.http.delete(`/api/agents/${agentId}/threads/${threadId}/share`);
   }
 
   /** DELETE without throwing — cleanup paths tolerate missing threads. */
   async removeQuietly(agentId: string, threadId: string): Promise<void> {
     try {
-      await this.http.delete(`/api/agents/${agentId}/threads/${threadId}`);
+      await this.http.delete(`${agentPath(agentId)}/threads/${encodeURIComponent(threadId)}`);
     } catch {
       // cleanup only
     }

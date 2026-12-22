@@ -1,13 +1,26 @@
 import type { ReactNode } from 'react';
 import type { Edge } from 'react-native-safe-area-context';
+import { CalendarPlus, MessageSquarePlus, type LucideIcon } from 'lucide-react-native';
 
 import { AppHeader, LargeTitle } from '@/components/AppHeader';
+import { useTokens } from '@/theme';
 
 /** Android and every other target draw their own bar. */
 export const NATIVE_HEADERS = false;
 
 /** The screen owns the top inset because the bar is drawn inside it. */
 export const TOP_EDGES: Edge[] = ['top'];
+
+/**
+ * The trailing action's glyph, named by what it does. Each platform draws
+ * its own: an SF Symbol in the iOS navigation bar, a Lucide icon elsewhere.
+ */
+export type ComposeSymbol = 'newChat' | 'newRoutine';
+
+const COMPOSE_ICONS: Record<ComposeSymbol, LucideIcon> = {
+  newChat: MessageSquarePlus,
+  newRoutine: CalendarPlus,
+};
 
 export interface ScreenHeaderProps {
   /** Compact title, e.g. a conversation name. */
@@ -29,6 +42,13 @@ export interface ScreenHeaderProps {
   composeLabel?: string;
   /** Glyph for the trailing action; keep it consistent with composeLabel. */
   composeIcon?: ReactNode;
+  /** Semantic glyph or system symbol name for the trailing action; defaults to `newChat`. */
+  composeSymbol?: ComposeSymbol | string;
+  /** "More" button beside the trailing action; the screen presents the choices. */
+  onMore?: () => void;
+  /** Phone button, first in the trailing group: a voice call with this expert. */
+  onCall?: () => void;
+  callLabel?: string;
 }
 
 /**
@@ -45,8 +65,17 @@ export function ScreenHeader({
   onBack,
   onCompose,
   composeLabel,
+  composeSymbol = 'newChat',
   composeIcon,
+  onMore,
+  onCall,
+  callLabel,
 }: ScreenHeaderProps) {
+  const t = useTokens();
+  const ComposeIcon =
+    composeSymbol in COMPOSE_ICONS
+      ? COMPOSE_ICONS[composeSymbol as ComposeSymbol]
+      : COMPOSE_ICONS.newChat;
   return (
     <>
       <AppHeader
@@ -56,7 +85,10 @@ export function ScreenHeader({
         onBack={onBack}
         onCompose={onCompose}
         composeLabel={composeLabel}
-        composeIcon={composeIcon}
+        composeIcon={composeIcon ?? <ComposeIcon size={21} color={t.textBody} />}
+        onMore={onMore}
+        onCall={onCall}
+        callLabel={callLabel}
       />
       {largeTitle ? <LargeTitle title={largeTitle} subtitle={largeSubtitle} /> : null}
     </>

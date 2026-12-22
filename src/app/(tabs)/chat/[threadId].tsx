@@ -1,23 +1,31 @@
 import {
+  Children,
+  cloneElement,
+  isValidElement,
   memo,
   useCallback,
   useEffect,
   useMemo,
-  useReducer,
   useRef,
   useState,
+  type ComponentRef,
   type ReactNode,
 } from 'react';
 import {
+  AccessibilityInfo,
+  ActivityIndicator,
   Alert,
   AppState,
   FlatList,
   NativeScrollEvent,
   NativeSyntheticEvent,
+  Pressable,
   StyleSheet,
   Text,
   TextInput,
   View,
+  type StyleProp,
+  type ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
@@ -28,13 +36,14 @@ import Animated, {
   FadeOutDown,
   useReducedMotion,
 } from 'react-native-reanimated';
-import { ArrowUp, Check, ChevronDown, Copy, RefreshCw } from 'lucide-react-native';
+import { Check, ChevronDown, Copy, RefreshCw, Share, Square, Volume2 } from 'lucide-react-native';
 import Markdown, { MarkdownIt } from 'react-native-markdown-display';
 
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { useTabBarFootprint } from '@/platform/tab-bar';
-import { ChatInput } from '@/components/ChatInput';
-import { QueuedDrafts } from '@/components/QueuedDrafts';
+import { ChatInput, type ChatInputHandle } from '@/components/ChatInput';
+import { AgentRuntimeBanner } from '@/components/AgentRuntimeBanner';
+import { ChatSkeleton, EmptyState } from '@/components/ListStates';
 import {
   AssistantFiles,
   FileCard,
@@ -43,68 +52,147 @@ import {
   type FileAccess,
   type ViewerImage,
 } from '@/components/ChatFiles';
-import { ProcessCard, UserBubble, type BubbleImage } from '@/components/ChatPieces';
-import { ImageViewer } from '@/components/ImageViewer';
+import {
+  CitationChips,
+  ProcessCard,
+  SpeakerLabel,
+  UserBubble,
+  type BubbleImage,
+} from '@/components/ChatPieces';
+import { SelectTextSheet } from '@/components/SelectTextSheet';
 import { CodeFence, InlineCode } from '@/components/MarkdownCode';
 import { MarkdownTable } from '@/components/MarkdownTable';
 import { IconButton } from '@/components/IconButton';
+import { ImageViewer } from '@/components/ImageViewer';
+import { PlanReadyCard } from '@/components/PlanReadyCard';
 import { PressableScale } from '@/components/PressableScale';
 import { TypingDots } from '@/components/TypingDots';
 import { mediaPreviewPath } from '@/core/api/attachments';
-import { ChatApi, ResumeStreamInterrupted, type HitlDecision } from '@/core/api/chat';
-import { processCountsFromHistory, ThreadsApi } from '@/core/api/threads';
-import type { ServerFrame, TurnAttachment } from '@/core/api/types';
+import { ChatApi, type HitlDecision } from '@/core/api/chat';
+import { OctopApiError } from '@/core/api/errors';
+import { processCountsFromHistory, ThreadsApi, type ForkRequest } from '@/core/api/threads';
+import type {
+  ConversationMode,
+  HistoryMessage,
+  ServerFrame,
+  TurnAttachment,
+} from '@/core/api/types';
+import { isAgentUnavailableCode } from '@/core/agent-runtime';
 import { ChatSocket, type ChatConnectionStatus } from '@/core/chat/chat-socket';
+import { forkRequest } from '@/core/chat/fork';
 import {
-  initialMessageQueueState,
-  MESSAGE_QUEUE_LIMIT,
-  nextQueuedMessage,
-  reduceMessageQueue,
-  shouldQueue,
-} from '@/core/chat/message-queue';
+  historyRetryDelay,
+  hitlFromHistory,
+  normalizeHistoryPage,
+  type HistorySnapshot,
+} from '@/core/chat/history-load';
+import { stripCitationMarkers, type KnowledgeCitation } from '@/core/chat/knowledge-citations';
 import {
-  initialSteerSession,
-  reduceSteer,
-  steerCanWithdraw,
-  type SteerNotice,
-} from '@/core/chat/steer';
-import { chatSocketProbe } from '@/core/chat/handshake-probe';
+  isBypassPolicy,
+  nextSessionPolicy,
+  parseHitlSessionPolicy,
+  sessionApprovalTools,
+  ASK_POLICY,
+  type HitlSessionChoice,
+  type HitlSessionPolicy,
+} from '@/core/chat/hitl-policy';
 import { emptyProcessCounts } from '@/core/chat/process-counts';
+import { markdownPlainText } from '@/core/chat/plain-text';
+import { createReplyHapticTracker, type ReplyHaptic } from '@/core/chat/reply-haptics';
+import { latestReply } from '@/core/chat/voice-turn';
+import { chatTextScale } from '@/core/chat-preferences';
+import { approvalForThread } from '@/core/device-approval-queue';
+import { draftKey } from '@/core/drafts';
 import {
   chatFileFromAuthHref,
-  chatFileFromFrame,
   chatFileFromUserAttachment,
   serverUrl,
   type ChatFile,
 } from '@/core/chat/chat-files';
-import { turnsFromHistory } from '@/core/chat/history-turns';
+import {
+  HISTORY_PAGE_SIZE,
+  joinHistoryRows,
+  nextHistoryOffset,
+  OLDER_PAGE_HOPS,
+  olderHistoryRows,
+  replayTurnsFromHistory,
+} from '@/core/chat/history-paging';
 import { stepsFromHistory, type ProcessStep } from '@/core/chat/process-steps';
 import {
   endsStopWait,
-  initialChatTurnState,
-  reduceChatTurn,
   type ChatTurn,
   type HitlActionSpec,
+  type HitlCallView,
   type HitlCardQuestion,
   type HitlDecisionType,
 } from '@/core/chat/turn-reducer';
+import { createChatTurnStore, useChatTurnStore } from '@/store/chat-turn-store';
+import { liveThreadActivity, type ThreadActivity } from '@/core/chat/thread-activity';
+import { speakableText } from '@/core/speech/speakable-text';
+import {
+  parseConversationMode,
+  pendingPlanFromDone,
+  showPlanReady,
+} from '@/core/composer/conversation-mode';
 import { useAppShell } from '@/features/app-shell';
 import { useAuth } from '@/features/auth';
+import { useChatPreferences } from '@/features/chat-preferences-context';
+import { useAgentRuntime } from '@/features/useAgentRuntime';
+import { HitlCallSummary, HitlPolicyNotice, HitlSessionChoices } from '@/features/chat-hitl';
+import { HitlQuestionStepper } from '@/features/chat-question-card';
 import { useNotifications } from '@/features/notifications-context';
 import { useDeviceTools } from '@/features/device-tools-context';
 import { markFreshChatRise } from '@/features/chat-entry';
 import { takeChatHandoff } from '@/features/chat-handoff';
 import { useImageAttachments } from '@/features/useImageAttachments';
+import { useThreadShare } from '@/features/useThreadShare';
+import { useToolLabel } from '@/features/tool-labels';
+import { stopReadAloud, useReadAloud, type ReadAloudPhase } from '@/features/read-aloud';
+import { VoiceModeScreen } from '@/features/VoiceModeScreen';
+import { VoiceCallScreen } from '@/features/VoiceCallScreen';
+import { VoiceCallSheet, type VoiceCallSheetKind } from '@/features/VoiceCallSheets';
+import { CALL_ON_OPEN_PARAM, type VoiceCallThread } from '@/features/useVoiceCall';
+import { useVoiceCallSettings } from '@/features/voice-call-settings-context';
+import { callPreflight } from '@/core/voice-call/policy';
+import {
+  callAudio,
+  getMicPermission,
+  requestMicPermission,
+  voiceCallAudioSupported,
+} from '@/platform/voice-call-audio';
 import { useTransitionGate, type TransitionAwareNavigation } from '@/features/use-transition-gate';
+import { useComposerOptions } from '@/features/useComposerOptions';
+import { useComposerContext } from '@/features/useComposerContext';
+import { useConversationMode } from '@/features/useConversationMode';
+import { useKnowledgeChoice } from '@/features/useKnowledgeChoice';
+import { useModelChoice } from '@/features/useModelChoice';
 import { useI18n } from '@/i18n/I18nProvider';
+import { ActionSheet, type ActionSheetItem } from '@/platform/action-sheet';
 import { copyText } from '@/platform/clipboard';
+import { announce } from '@/platform/announce';
+import { GlassSurface } from '@/platform/glass';
 import { haptics } from '@/platform/haptics';
-import { KeyboardInsetView } from '@/platform/keyboard';
-import { streamingFetch } from '@/platform/streaming-fetch';
+import { KeyboardInsetView, dismissKeyboard } from '@/platform/keyboard';
 import { openFile } from '@/platform/file-opener';
 import { confirmOpenAppActionUrl, confirmOpenHttpUrl } from '@/platform/linking';
-import { EASE_OUT, continuousCorners, layout, motion, radius, typeScale, useTheme } from '@/theme';
+import { PRESSABLE_PLATFORM_PROPS } from '@/platform/pressable-props';
+import { shareText, shareUrl } from '@/platform/share';
+import {
+  EASE_OUT,
+  continuousCorners,
+  layout,
+  motion,
+  radius,
+  scaleType,
+  typeScale,
+  useReadableGutters,
+  useTheme,
+} from '@/theme';
+import { editReplacesDraft, messageActions } from '@/utils/message-actions';
+import { replyPreview } from '@/utils/reply-preview';
+import { conversationShareActions } from '@/utils/share-actions';
 import { balanceStreamingMarkdown } from '@/utils/streaming-markdown';
+import { timeSeparators } from '@/utils/time-separators';
 
 /** Minimal node shape used by custom fence / inline-code rules. */
 interface MdNode {
@@ -123,16 +211,20 @@ type MdRule = (
 
 type MdRules = Record<string, MdRule>;
 
+/** The message a long press opened the menu for. */
+interface MessageMenuTarget {
+  kind: 'user' | 'assistant';
+  text: string;
+  /** The reply's turn id, which a branch is located from. */
+  turnId?: string;
+  /** Present only where the reply row offers Regenerate too. */
+  onRegenerate?: () => void;
+}
+
 /** Stop waits this long for a terminal frame before surfacing an error. */
 const STOP_TIMEOUT_MS = 45_000;
-/**
- * A HITL resume stream is abandoned after this long without a byte. The
- * server sends no keep-alives, so this has to outlast one long tool call;
- * a turn that keeps streaming may run as long as it needs.
- */
-const HITL_IDLE_TIMEOUT_MS = 180_000;
-/** The server rejects a resume message longer than this. */
-const HITL_MESSAGE_MAX = 8000;
+/** A HITL resume request is abandoned after this long. */
+const HITL_TIMEOUT_MS = 120_000;
 /** Tool name of the interactive-question action request. */
 const ASK_USER_TOOL_NAME = 'ask_user_question';
 /** Choice key for a pause that carries no action request (plain approval). */
@@ -147,25 +239,23 @@ interface HitlAnswer {
   message?: string;
   /** Keyed by `String(actionIndex)`; `HITL_PLAIN_CHOICE_KEY` for a plain approval. */
   choices: Record<string, HitlChoice>;
+  /** Approve every action and stop asking for these (or all) tools in this chat. */
+  session?: HitlSessionChoice;
+  /** What the transcript shows for the reply, when not `message` itself. */
+  display?: string;
 }
 
-/** Join per-question answers the way the IM channel does: `Answered: a; b`. */
-function formatHitlAnswers(answers: string[]): string {
-  if (answers.length === 1) {
-    return answers[0];
-  }
-  return `Answered: ${answers.join('; ')}`;
-}
 const TOKEN_FLUSH_MS = 120;
 /** Bare URLs in replies must read as links (accent, tappable), not prose. */
 const mdParser = MarkdownIt({ typographer: true, linkify: true });
+
+/** Thrown when a reopened thread's history cannot be shown; the screen offers Retry. */
+class HistoryLoadError extends Error {}
 
 const JUMP_ENTER = FadeInDown.duration(motion.state).easing(EASE_OUT);
 const JUMP_EXIT = FadeOutDown.duration(motion.press).easing(EASE_OUT);
 const JUMP_ENTER_REDUCED = FadeIn.duration(motion.press).easing(EASE_OUT);
 const JUMP_EXIT_REDUCED = FadeOut.duration(motion.press).easing(EASE_OUT);
-const NOTICE_ENTER = FadeIn.duration(motion.state).easing(EASE_OUT);
-const NOTICE_EXIT = FadeOut.duration(motion.press).easing(EASE_OUT);
 
 /**
  * 主聊天 — a real chat turn over the WebSocket contract: create thread,
@@ -175,12 +265,47 @@ const NOTICE_EXIT = FadeOut.duration(motion.press).easing(EASE_OUT);
 export default function ThreadScreen() {
   const { tokens } = useTheme();
   const { t: strings } = useI18n();
+  const chatPreferences = useChatPreferences();
+  // Message text follows the reader's size choice; Dynamic Type stacks on top.
+  const textScale = chatTextScale(chatPreferences.textSize);
   const reduceMotion = useReducedMotion();
-  const { setActiveChat, clearActiveChatIf, markThreadRead, openDrawer } = useAppShell();
+  const {
+    setActiveChat,
+    clearActiveChatIf,
+    markThreadRead,
+    openDrawer,
+    drawerGroups,
+    reportThreadActivity,
+  } = useAppShell();
   const { clearLiveUnread, notifyReply, askPermissionInContext } = useNotifications();
   const deviceTools = useDeviceTools();
+  const readAloud = useReadAloud();
+  const [voiceMode, setVoiceMode] = useState(false);
+  // A reply finished on screen with "Read replies aloud" on: read it once the
+  // turn list has settled. Voice mode reads its own answers.
+  const autoReadRef = useRef(false);
+  const autoReadOnRef = useRef(false);
+  useEffect(() => {
+    autoReadOnRef.current = chatPreferences.readRepliesAloud && !voiceMode;
+  }, [chatPreferences.readRepliesAloud, voiceMode]);
+  const callSettings = useVoiceCallSettings();
+  const [calling, setCalling] = useState(false);
+  const [callSheet, setCallSheet] = useState<VoiceCallSheetKind | null>(null);
   const router = useRouter();
   const { baseUrl, token, httpClient, user, dropSession, sessionGeneration } = useAuth();
+  // Files are fetched with the session token; the scope keeps each account's
+  // cached copies apart on a shared device.
+  const fileAccess = useMemo<FileAccess | null>(
+    () =>
+      baseUrl && token
+        ? {
+            baseUrl,
+            headers: { Authorization: `Bearer ${token}` },
+            scope: `${baseUrl}\n${user?.id ?? ''}`,
+          }
+        : null,
+    [baseUrl, token, user?.id],
+  );
   // Route params: `threadId` is a path segment (`new` / `open` / forged deep
   // link). Internal suggestion pills pass `prompt` — never put user text in
   // the path, or an external `octopbot://chat/…` URL would auto-send.
@@ -191,6 +316,7 @@ export default function ThreadScreen() {
     title?: string;
     prompt?: string;
     handoff?: string;
+    call?: string;
   }>();
   const internalPrompt =
     typeof params.prompt === 'string' && params.prompt.trim().length > 0 ? params.prompt : null;
@@ -214,9 +340,15 @@ export default function ThreadScreen() {
       ? params.threadId
       : null;
   const tabBarFootprint = useTabBarFootprint();
+  // Transcript and composer share one centred reading column on wide windows.
+  const gutters = useReadableGutters();
   const navigation = useNavigation<TransitionAwareNavigation>();
   // Defaults to the default expert on a fresh server install.
   const agentId = params.agent ?? 'main';
+  // A stopped or failed expert rejects turns; the banner over the composer
+  // says so and offers Start / Retry to its owner.
+  const runtime = useAgentRuntime(agentId);
+  const refreshRuntime = runtime.refresh;
   const attachmentFlow = useImageAttachments(agentId);
   // Draft handoffs carry already-uploaded chips staged on the home composer.
   useEffect(() => {
@@ -226,45 +358,70 @@ export default function ThreadScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [handoff]);
 
-  const [chat, dispatch] = useReducer(reduceChatTurn, undefined, initialChatTurnState);
-  // Drafts typed while a reply runs. They live and die with this screen.
-  const [queue, dispatchQueue] = useReducer(
-    reduceMessageQueue,
-    undefined,
-    initialMessageQueueState,
+  const [chatStore] = useState(createChatTurnStore);
+  const dispatch = useChatTurnStore(chatStore, s => s.dispatch);
+  const chat = useChatTurnStore(chatStore, s => s);
+  const [viewerImage, setViewerImage] = useState<BubbleImage | null>(null);
+  // Unsent composer text is kept per conversation once the thread has an id.
+  const draftThreadId = existingThreadId ?? chat.threadId;
+  const composerDraftKey =
+    baseUrl && user && draftThreadId
+      ? draftKey({ server: baseUrl, userId: user.id, agentId, threadId: draftThreadId })
+      : undefined;
+  const instantScrollRef = useRef(false);
+  // Screen-reader announcements only speak for the thread on screen.
+  // Tracked by focus effects: reading `navigation.isFocused()` during render
+  // can return a stale value (and React Navigation warns about it).
+  const focusedRef = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      focusedRef.current = true;
+      return () => {
+        focusedRef.current = false;
+      };
+    }, []),
   );
-  const queueRef = useRef(queue);
-  const flushingIdRef = useRef<string | null>(null);
-  const [steer, setSteer] = useState(initialSteerSession);
-  const steerRef = useRef(steer);
+  // Reply haptics: a tick as output starts, success at the end, a cue when
+  // the reply stops to ask. Only for the reader looking at this thread — not
+  // in the background, not while another screen covers this one.
+  const replyHapticsRef = useRef(createReplyHapticTracker());
+  const replyHapticsOnRef = useRef(chatPreferences.replyHaptics);
   useEffect(() => {
-    queueRef.current = queue;
-    steerRef.current = steer;
-  }, [queue, steer]);
-  const [restore, setRestore] = useState<{ token: number; text: string } | null>(null);
-  const restoreSeqRef = useRef(0);
-  // Filled in an effect once the steer handlers exist. Frames arrive after paint.
-  const outboundRef = useRef<(frame: ServerFrame) => void>(() => undefined);
-  // Files are fetched with the session token; the scope keeps each account's
-  // cached copies apart on a shared device.
-  const fileAccess = useMemo<FileAccess | null>(
-    () =>
-      baseUrl && token
-        ? {
-            baseUrl,
-            headers: { Authorization: `Bearer ${token}` },
-            scope: `${baseUrl}\n${user?.id ?? ''}`,
-          }
-        : null,
-    [baseUrl, token, user?.id],
+    replyHapticsOnRef.current = chatPreferences.replyHaptics;
+  }, [chatPreferences.replyHaptics]);
+  const playReplyHaptic = useCallback(
+    (cue: ReplyHaptic) => {
+      if (
+        !replyHapticsOnRef.current ||
+        AppState.currentState !== 'active' ||
+        !navigation.isFocused()
+      ) {
+        return;
+      }
+      if (cue === 'start') {
+        haptics.impact('light');
+      } else if (cue === 'finish') {
+        haptics.notify('success');
+      } else {
+        haptics.notify('warning');
+      }
+    },
+    [navigation],
   );
-  const [viewerImage, setViewerImage] = useState<ViewerImage | null>(null);
-  const closeViewer = useCallback(() => setViewerImage(null), []);
-  // Inline device-tool approval: the presence node parks the call and this
-  // thread renders the approval card in its transcript (never a popup).
+  // Inline device-tool approval: the presence node queues the call and this
+  // thread renders its oldest one in the transcript (never a popup). A card
+  // whose call left the queue (answered elsewhere, timed out) is cleared.
+  const deviceQueue = deviceTools.queue;
   useEffect(() => {
-    const pending = deviceTools.pending;
-    if (pending && pending.threadId === chat.threadId && !chat.hitl) {
+    const shown = chat.hitl?.deviceCall;
+    if (shown) {
+      if (!deviceQueue.some(request => request.callId === shown.callId)) {
+        dispatch({ type: 'hitlDecide' });
+      }
+      return;
+    }
+    const pending = approvalForThread(deviceQueue, chat.threadId);
+    if (pending && !chat.hitl) {
       dispatch({
         type: 'deviceToolCall',
         callId: pending.callId,
@@ -273,23 +430,128 @@ export default function ThreadScreen() {
         summary: pending.summary,
         detail: pending.detail,
       });
-    } else if (!pending && chat.hitl?.deviceCall) {
-      dispatch({ type: 'hitlDecide' });
+      playReplyHaptic('attention');
     }
-  }, [deviceTools.pending, chat.threadId, chat.hitl]);
+  }, [deviceQueue, chat.threadId, chat.hitl, playReplyHaptic, dispatch]);
+  // While focused, this thread's calls wait for its inline card, so the app
+  // banner stays hidden for all of them — the route's id counts before the
+  // history load confirms it, so the banner does not flash on open.
+  const presentedThreadId = chat.threadId ?? existingThreadId;
+  const presentThread = deviceTools.present;
+  useFocusEffect(
+    useCallback(
+      () => (presentedThreadId ? presentThread(presentedThreadId) : undefined),
+      [presentedThreadId, presentThread],
+    ),
+  );
+  const toolLabel = useToolLabel();
+  // Chat-wide tool-approval policy of the open thread: undefined until known,
+  // null when the server keeps no such policy (cards then offer approve /
+  // reject only).
+  const [policyState, setPolicyState] = useState<{
+    threadId: string;
+    policy: HitlSessionPolicy | null;
+  } | null>(null);
+  const hitlPolicy =
+    policyState !== null && policyState.threadId === chat.threadId ? policyState.policy : undefined;
+  const [policyResetting, setPolicyResetting] = useState(false);
   const [connection, setConnection] = useState<ChatConnectionStatus>('idle');
+  // Reopening a thread: skeleton while the history loads, inline Retry when
+  // it cannot be read (the header only reports the socket).
+  const [historyStatus, setHistoryStatus] = useState<'idle' | 'loading' | 'failed'>(() =>
+    existingThreadId ? 'loading' : 'idle',
+  );
+  // Older history: the rows read so far (oldest-first) and where the next
+  // older page starts (null when there is none). The header shows "Show
+  // earlier" or a spinner; scrolling to the top loads the page as well.
+  const historyRowsRef = useRef<HistoryMessage[]>([]);
+  const olderOffsetRef = useRef<number | null>(null);
+  const loadingOlderRef = useRef(false);
+  // A failed page is retried by tapping, never by the empty-list auto-load.
+  const olderFailedRef = useRef(false);
+  const userDraggedRef = useRef(false);
+  const mountedRef = useRef(true);
+  const [olderState, setOlderState] = useState<'none' | 'more' | 'loading'>('none');
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   // Drives the jump-to-latest control; `nearBottomRef` carries the same
   // fact to autoscroll, which must not read state from a stale render.
   const [atBottom, setAtBottom] = useState(true);
+  // "Today" for the time captions; refreshed on send and on return to the
+  // app, so a screen left open overnight relabels yesterday's messages.
+  const [now, setNow] = useState(Date.now);
   const socketRef = useRef<ChatSocket | null>(null);
   const threadRef = useRef<string | null>(null);
+  // Model + thinking for this conversation: the chat home's pick for a new
+  // one, the thread's sticky choice for an existing one.
+  const composerContext = useComposerContext({
+    agentId,
+    stickyThreadId: existingThreadId,
+    getThreadId: () => threadRef.current,
+  });
+  const modelChoice = useModelChoice(composerContext, { seed: handoff?.composer?.model ?? null });
+  // Ask / Plan / Craft as the opened thread's history reports it: undefined
+  // until read, null when the server has no conversation modes.
+  const [historyMode, setHistoryMode] = useState<ConversationMode | null | undefined>(undefined);
+  // A plan written in Plan mode and waiting to be run.
+  const [pendingPlanPath, setPendingPlanPath] = useState<string | null>(null);
+  const conversationMode = useConversationMode(composerContext, {
+    seed: handoff?.composer?.conversationMode ?? null,
+    existing: existingThreadId !== null,
+    sticky: historyMode,
+  });
+  const knowledgeChoice = useKnowledgeChoice(composerContext, {
+    seed: handoff?.composer?.knowledgeBaseIds ?? null,
+    existing: existingThreadId !== null,
+  });
+  const composerOptions = useComposerOptions({
+    model: modelChoice,
+    mode: conversationMode,
+    knowledge: knowledgeChoice,
+  });
+  // Read at send time by the socket effect's closures, which outlive renders.
+  const turnOptionsRef = useRef({
+    ...modelChoice.turnFields,
+    ...conversationMode.turnFields,
+    ...knowledgeChoice.turnFields,
+  });
+  useEffect(() => {
+    turnOptionsRef.current = {
+      ...modelChoice.turnFields,
+      ...conversationMode.turnFields,
+      ...knowledgeChoice.turnFields,
+    };
+  }, [modelChoice.turnFields, conversationMode.turnFields, knowledgeChoice.turnFields]);
+  const composerInputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const scrollRef = useRef<FlatList<ChatTurn>>(null);
+  const composerRef = useRef<ChatInputHandle>(null);
+  const [messageMenu, setMessageMenu] = useState<MessageMenuTarget | null>(null);
+  // A menu choice that needs the menu gone first (focus, another sheet).
+  const afterMessageMenuRef = useRef<(() => void) | null>(null);
+  const [selectSheet, setSelectSheet] = useState({ open: false, text: '' });
+  // Cleared for the screen's life once the server answers that it has no
+  // fork route (an older release).
+  const [forkSupported, setForkSupported] = useState(true);
+  const forkingRef = useRef(false);
+  const [shareMenuOpen, setShareMenuOpen] = useState(false);
+  // A short confirmation shown as the header subtitle ("Link copied").
+  const [notice, setNotice] = useState<string | null>(null);
   const ensureThreadRef = useRef<(() => Promise<string | null>) | null>(null);
-  const reloadHistoryRef = useRef<(() => void) | null>(null);
+  const reloadHistoryRef = useRef<(() => Promise<void>) | null>(null);
   const nearBottomRef = useRef(true);
   const contentHeightRef = useRef(0);
+  const scrollOffsetRef = useRef(0);
+  const viewportHeightRef = useRef(0);
   const scrollEndTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hitlScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Set for the open/close animation of a process card. Autoscroll would
+  // chase that height change and pull the row the reader just opened.
+  const holdProcessScrollRef = useRef(false);
+  const processScrollHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Stack transition tracking — the history replay defers until the opening
   // push finishes (see loadThread). The gate is shared with the other pushed
   // screens so every screen defers mount work the same way.
@@ -315,7 +577,7 @@ export default function ThreadScreen() {
   // keep clear space above so sections separate from the prose they end.
   const mdStyles = useMemo(
     () => ({
-      body: { color: tokens.textBody, ...typeScale.reading },
+      body: { color: tokens.textBody, ...scaleType(typeScale.reading, textScale) },
       paragraph: { marginTop: 0, marginBottom: 12 },
       strong: { color: tokens.textPrimary, fontWeight: '600' as const },
       em: { color: tokens.textBody },
@@ -329,28 +591,30 @@ export default function ThreadScreen() {
         borderLeftWidth: 3,
         borderRadius: radius.chip,
         paddingHorizontal: 12,
-        paddingVertical: 6,
+        paddingVertical: 8,
+        marginBottom: 12,
       },
       blockquote_text: { color: tokens.textSecondary },
       heading1: {
         color: tokens.textPrimary,
-        ...typeScale.title2,
+        ...scaleType(typeScale.title2, textScale),
         marginTop: 18,
         marginBottom: 8,
       },
       heading2: {
         color: tokens.textPrimary,
-        ...typeScale.title3,
+        ...scaleType(typeScale.title3, textScale),
         marginTop: 14,
         marginBottom: 8,
       },
       heading3: {
         color: tokens.textPrimary,
-        ...typeScale.headline,
+        ...scaleType(typeScale.headline, textScale),
         marginTop: 12,
         marginBottom: 6,
       },
-      hr: { backgroundColor: tokens.borderSubtle, height: 1 },
+      // The block above already opens a gap; the next paragraph has no top margin.
+      hr: { backgroundColor: tokens.borderSubtle, height: 1, marginBottom: 12 },
       // Cells must not flex:1 — that crushes wide tables into the viewport.
       // Horizontal scroll lives on MarkdownTable; the grid sizes to content.
       table: {
@@ -389,13 +653,17 @@ export default function ThreadScreen() {
       // Wrap inside maxWidth — ellipsis is hard to reveal on a phone.
       th_text: {
         color: tokens.textPrimary,
-        ...typeScale.subheadline,
+        ...scaleType(typeScale.subheadline, textScale),
         fontWeight: '600' as const,
         flexShrink: 1,
       },
-      td_text: { color: tokens.textBody, ...typeScale.subheadline, flexShrink: 1 },
+      td_text: {
+        color: tokens.textBody,
+        ...scaleType(typeScale.subheadline, textScale),
+        flexShrink: 1,
+      },
     }),
-    [tokens],
+    [tokens, textScale],
   );
 
   const mdRules = useMemo<MdRules>(
@@ -415,13 +683,21 @@ export default function ThreadScreen() {
         />
       ),
       code_block: (node: MdNode) => <CodeFence key={node.key} code={String(node.content ?? '')} />,
-      // Prose is selectable so a finished answer can be quoted piecemeal; the
-      // default rule renders a plain Text, which swallows long presses.
-      text: (node: MdNode, _children, _parent, styles, inheritedStyles = {}) => (
-        <Text key={node.key} selectable style={[inheritedStyles, styles.text]}>
-          {node.content}
-        </Text>
-      ),
+      blockquote: (node, children, _parent, styles) => {
+        const count = Children.count(children);
+        return (
+          <View key={node.key} style={styles._VIEW_SAFE_blockquote}>
+            {Children.map(children, (child, index) =>
+              index === count - 1 && isValidElement<{ style?: StyleProp<ViewStyle> }>(child)
+                ? cloneElement(child, { style: [child.props.style, { marginBottom: 0 }] })
+                : child,
+            )}
+          </View>
+        );
+      },
+      // Prose keeps the library's plain Text: the long press belongs to the
+      // reply's menu, whose Select Text opens the reply in a sheet where any
+      // part can be selected.
       table: (node, children, _parent, styles) => (
         <MarkdownTable key={node.key} style={styles._VIEW_SAFE_table}>
           {children}
@@ -469,14 +745,18 @@ export default function ThreadScreen() {
         cancel: strings.common.cancel,
         open: strings.chat.actionLinkConfirm,
       });
-      return confirmOpenHttpUrl(url, {
-        title: strings.chat.openLinkTitle,
-        message: strings.chat.openLinkMessage,
-        cancel: strings.common.cancel,
-        open: strings.chat.openLinkConfirm,
-      });
+      return confirmOpenHttpUrl(
+        url,
+        {
+          title: strings.chat.openLinkTitle,
+          message: strings.chat.openLinkMessage,
+          cancel: strings.common.cancel,
+          open: strings.chat.openLinkConfirm,
+        },
+        { toolbar: tokens.bg, controls: tokens.accent },
+      );
     },
-    [fileAccess, strings],
+    [fileAccess, strings, tokens.accent, tokens.bg],
   );
 
   // Fresh token for the socket factory; sliding renewals land here.
@@ -499,9 +779,9 @@ export default function ThreadScreen() {
     const delta = pendingTokensRef.current;
     if (delta) {
       pendingTokensRef.current = '';
-      dispatch({ type: 'flushTokens', delta });
+      dispatch({ type: 'flushTokens', delta, at: Date.now() });
     }
-  }, []);
+  }, [dispatch]);
 
   // Flush cadence while the screen is mounted.
   useEffect(() => {
@@ -526,6 +806,10 @@ export default function ThreadScreen() {
         clearTimeout(hitlScrollTimerRef.current);
         hitlScrollTimerRef.current = null;
       }
+      if (processScrollHoldTimerRef.current !== null) {
+        clearTimeout(processScrollHoldTimerRef.current);
+        processScrollHoldTimerRef.current = null;
+      }
       hitlAbortRef.current?.abort();
     },
     [],
@@ -538,6 +822,15 @@ export default function ThreadScreen() {
       stopTimerRef.current = null;
     }
   }, [chat.stopRequested]);
+
+  // The reply that was running when the thread opened finished; history now
+  // holds its prompt and answer in place of the streamed placeholder.
+  const resumedEnded = chat.resumed?.ended === true;
+  useEffect(() => {
+    if (resumedEnded) {
+      void reloadHistoryRef.current?.();
+    }
+  }, [resumedEnded]);
 
   // An expired / rejected token ends the session instead of looping.
   useEffect(() => {
@@ -552,6 +845,18 @@ export default function ThreadScreen() {
     streamingRef.current = chat.streaming;
   }, [chat.streaming]);
 
+  const { available: readAloudAvailable, speak: speakReply } = readAloud;
+  useEffect(() => {
+    if (!autoReadRef.current || chat.streaming) {
+      return;
+    }
+    autoReadRef.current = false;
+    const reply = latestReply(chat.turns);
+    if (reply && readAloudAvailable) {
+      speakReply(reply.id, reply.text);
+    }
+  }, [chat.turns, chat.streaming, readAloudAvailable, speakReply]);
+
   const handleFrame = useCallback(
     (frame: ServerFrame) => {
       const frameThread = (frame as { thread_id?: unknown }).thread_id;
@@ -559,8 +864,22 @@ export default function ThreadScreen() {
         typeof frameThread === 'string' &&
         threadRef.current !== null &&
         frameThread !== threadRef.current;
+      if (!foreign) {
+        const cue = replyHapticsRef.current.onFrame(frame);
+        if (cue) {
+          playReplyHaptic(cue);
+        }
+      }
       if (!foreign && frame.type === 'turn.started') {
         replyTextRef.current = '';
+      }
+      if (!foreign && frame.type === 'done') {
+        const pending = pendingPlanFromDone(
+          frame as { pending_plan_path?: unknown; team_wrapup?: unknown },
+        );
+        if (pending !== undefined) {
+          setPendingPlanPath(pending);
+        }
       }
       if (!foreign && frame.type === 'turn.ended') {
         // Streamed to completion while the app is backgrounded: the server
@@ -571,6 +890,14 @@ export default function ThreadScreen() {
         replyTextRef.current = '';
         if (finished && text.trim() && AppState.currentState !== 'active') {
           notifyReply(agentId, threadRef.current ?? '', text, replyTitleRef.current);
+        }
+        if (
+          finished &&
+          autoReadOnRef.current &&
+          AppState.currentState === 'active' &&
+          navigation.isFocused()
+        ) {
+          autoReadRef.current = true;
         }
       }
       if (frame.type === 'token') {
@@ -595,12 +922,9 @@ export default function ThreadScreen() {
       }
       // Buffered text lands before any terminal / structural frame.
       flushTokens();
-      if (frame.type === 'attachment') {
-        const file = foreign ? null : chatFileFromFrame(frame, agentId);
-        if (file) {
-          dispatch({ type: 'fileReceived', file, threadId: threadRef.current ?? undefined });
-        }
-        return;
+      if (frame.type === 'error' && isAgentUnavailableCode(frame.error_code)) {
+        // The expert went down since the screen opened: show the banner.
+        void refreshRuntime();
       }
       if (!foreign && endsStopWait(frame)) {
         // Disarm the stop watchdog here, not only in the state-watching
@@ -621,12 +945,11 @@ export default function ThreadScreen() {
           hitlQuestionTitle: stringsRef.current.chat.hitlQuestionTitle,
           sendFailed: stringsRef.current.chat.sendFailed,
         },
+        at: Date.now(),
+        receivedAt: Date.now(),
       });
-      if (!foreign) {
-        outboundRef.current(frame);
-      }
     },
-    [flushTokens, notifyReply, agentId],
+    [flushTokens, notifyReply, agentId, playReplyHaptic, refreshRuntime, navigation, dispatch],
   );
 
   // httpClient flows through a ref: identity changes (logout, URL switch)
@@ -636,19 +959,50 @@ export default function ThreadScreen() {
     httpClientRef.current = httpClient;
   }, [httpClient]);
 
+  // A thread started here has no history response to read the policy from:
+  // look it up once an approval card needs to know whether to offer the
+  // chat-wide choices.
+  const policyProbeThread =
+    chat.hitl !== null && !chat.hitl.deviceCall && hitlPolicy === undefined ? chat.threadId : null;
+  useEffect(() => {
+    if (!policyProbeThread) {
+      return undefined;
+    }
+    let alive = true;
+    new ThreadsApi(httpClientRef.current)
+      .history(agentId, policyProbeThread, { limit: 1 })
+      .then(page => {
+        if (alive) {
+          setPolicyState({
+            threadId: policyProbeThread,
+            policy: parseHitlSessionPolicy(page.hitl_policy),
+          });
+        }
+      })
+      // Unknown stays unknown: the card keeps approve / reject only.
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [agentId, policyProbeThread]);
+
   useEffect(() => {
     if (!baseUrl || !user) {
       return;
     }
     let disposed = false;
+    let historyRetryTimer: ReturnType<typeof setTimeout> | null = null;
+    const waitHistoryRetry = (ms: number) =>
+      new Promise<void>(resolve => {
+        historyRetryTimer = setTimeout(() => {
+          historyRetryTimer = null;
+          resolve();
+        }, ms);
+      });
     const socket = new ChatSocket({
       baseUrl,
       path: `/api/agents/${agentId}/chat/ws`,
       tokenFactory: () => Promise.resolve(tokenRef.current),
-      // An expired token or a missing expert closes before accept, which
-      // arrives as a codeless 1006. Ask over HTTP so we sign out or stop
-      // instead of retrying a handshake that cannot succeed.
-      probeRejection: chatSocketProbe(() => httpClientRef.current, agentId),
       onFrame: frame => {
         if (!disposed) {
           handleFrame(frame);
@@ -657,42 +1011,60 @@ export default function ThreadScreen() {
       onStatus: status => {
         if (!disposed) {
           setConnection(status);
-          dispatchQueue({ type: 'connection', status });
         }
       },
     });
     socketRef.current = socket;
 
+    // `rows` are every history row read so far (oldest-first); `page` is the
+    // newest page, which carries the server state and the latest trace.
+    const applyHistory = (threadId: string, page: HistorySnapshot, rows: HistoryMessage[]) => {
+      historyRowsRef.current = rows;
+      const replay = replayTurnsFromHistory(agentId, rows);
+      const counts = processCountsFromHistory(page.messages);
+      dispatch({
+        type: 'historyLoaded',
+        threadId,
+        turns: replay,
+        // A paused turn comes back as an answerable card (same resume path
+        // as a live `hitl_required`); no pending id means no card.
+        hitl: hitlFromHistory(page.hitlPending, {
+          hitlTitle: stringsRef.current.chat.hitlTitle,
+          hitlQuestionTitle: stringsRef.current.chat.hitlQuestionTitle,
+        }),
+        process: { ...emptyProcessCounts(), tools: counts.tools, thinking: counts.thinking },
+        trace: stepsFromHistory(page.messages),
+        turnActive: page.turnActive,
+      });
+    };
+
+    // A reply that was running when the thread opened has finished: its
+    // prompt and stored answer are in history now, so read the newest page.
+    const reloadHistory = async () => {
+      const threadId = threadRef.current;
+      if (!threadId) {
+        return;
+      }
+      try {
+        const page = normalizeHistoryPage(
+          await new ThreadsApi(httpClientRef.current).history(agentId, threadId, {
+            limit: HISTORY_PAGE_SIZE,
+          }),
+        );
+        if (!disposed && !page.loading) {
+          // Older rows already read stay; the newest page replaces the rest.
+          applyHistory(threadId, page, joinHistoryRows(historyRowsRef.current, page.messages));
+        }
+      } catch {
+        // The streamed reply stays on screen; reopening the thread shows its prompt.
+      }
+    };
+    reloadHistoryRef.current = reloadHistory;
+
     // One thread bootstrap per (agent, session) scope; concurrent callers
     // share the in-flight promise and a failure clears it for the next try.
     const scope = `${agentId}:${sessionGeneration}`;
     let inflight: { scope: string; promise: Promise<string | null> } | null = null;
-
-    const reloadHistory = (threadId: string): Promise<boolean> =>
-      new ThreadsApi(httpClientRef.current).history(agentId, threadId, { limit: 50 }).then(page => {
-        if (disposed || threadRef.current !== threadId) {
-          return false;
-        }
-        const replay = turnsFromHistory(agentId, page.messages);
-        const counts = processCountsFromHistory(page.messages);
-        dispatch({
-          type: 'historyLoaded',
-          threadId,
-          turns: replay,
-          // History only says "pending" without a pending_id — nothing
-          // actionable to show, so fail closed (no card).
-          hitl: null,
-          process: { ...emptyProcessCounts(), tools: counts.tools, thinking: counts.thinking },
-          trace: stepsFromHistory(page.messages),
-        });
-        return true;
-      });
-    reloadHistoryRef.current = () => {
-      const threadId = threadRef.current;
-      if (threadId) {
-        void reloadHistory(threadId).catch(() => undefined);
-      }
-    };
 
     const loadThread = async (): Promise<string | null> => {
       // Start the handshake but do not block the history replay on it: a
@@ -719,10 +1091,9 @@ export default function ThreadScreen() {
       const threads = new ThreadsApi(httpClientRef.current);
       if (existingThreadId) {
         // Opening an existing conversation: replay history, then attach.
-        // Rebind the dashboard session so the next launch resumes this thread.
         const threadId = existingThreadId;
-        void threads.rebind(agentId, threadId).catch(() => undefined);
         dispatch({ type: 'threadReady', threadId });
+        setHistoryStatus('loading');
         // The snapshot must be taken at (or after) settle: subscribing
         // happens right after the fetch below, so history then covers
         // everything streamed during the push. waitSettled resolves
@@ -734,22 +1105,55 @@ export default function ThreadScreen() {
           // Quick back during the gate: skip the now-pointless request.
           return null;
         }
-        const page = await threads.history(agentId, threadId, { limit: 50 });
+        setHistoryStatus('loading');
+        let page: HistorySnapshot;
+        try {
+          page = normalizeHistoryPage(
+            await threads.history(agentId, threadId, { limit: HISTORY_PAGE_SIZE }),
+          );
+          // A thread whose history is still being projected answers with an
+          // empty page and a retry hint: ask again (bounded) rather than
+          // presenting the conversation as empty.
+          for (let attempt = 0; ; attempt += 1) {
+            const delay = historyRetryDelay(page, attempt);
+            if (delay === null || disposed) {
+              break;
+            }
+            await waitHistoryRetry(delay);
+            if (disposed) {
+              return null;
+            }
+            page = normalizeHistoryPage(
+              await threads.history(agentId, threadId, { limit: HISTORY_PAGE_SIZE }),
+            );
+          }
+        } catch {
+          if (disposed) {
+            return null;
+          }
+          throw new HistoryLoadError();
+        }
         if (disposed) {
           return null;
         }
-        const replay = turnsFromHistory(agentId, page.messages);
-        const counts = processCountsFromHistory(page.messages);
-        dispatch({
-          type: 'historyLoaded',
-          threadId,
-          turns: replay,
-          // History only says "pending" without a pending_id — nothing
-          // actionable to show, so fail closed (no card).
-          hitl: null,
-          process: { ...emptyProcessCounts(), tools: counts.tools, thinking: counts.thinking },
-          trace: stepsFromHistory(page.messages),
-        });
+        if (page.loading) {
+          throw new HistoryLoadError();
+        }
+        olderOffsetRef.current = nextHistoryOffset(
+          0,
+          page.limit ?? HISTORY_PAGE_SIZE,
+          page.hasMore,
+        );
+        setOlderState(olderOffsetRef.current === null ? 'none' : 'more');
+        setPolicyState({ threadId, policy: parseHitlSessionPolicy(page.hitl_policy) });
+        setHistoryMode(
+          page.conversation_mode ? parseConversationMode(page.conversation_mode) : null,
+        );
+        setPendingPlanPath(page.pending_plan_path?.trim() || null);
+        applyHistory(threadId, page, page.messages);
+        setHistoryStatus('idle');
+        instantScrollRef.current = true;
+        setHistoryStatus('idle');
         // Attach once the socket is open: the snapshot covers the stream
         // up to the fetch, and frames from here on append. The history
         // above already rendered, so a slow connect no longer blanks it.
@@ -793,24 +1197,23 @@ export default function ThreadScreen() {
       if (inflight?.scope === scope) {
         return inflight.promise;
       }
-      const promise: Promise<string | null> = loadThread()
-        .then(threadId => {
-          // A retried load must not leave the "closed" set by an earlier failure.
-          if (threadId && !disposed) {
-            setConnection(socket.status);
-          }
-          return threadId;
-        })
-        .catch(() => {
-          if (inflight?.promise === promise) {
-            inflight = null;
-          }
-          // An auth rejection keeps its own status so the session drops.
-          if (!disposed && socket.status !== 'unauthorized') {
-            setConnection('closed');
+      const promise: Promise<string | null> = loadThread().catch((error: unknown) => {
+        if (inflight?.promise === promise) {
+          inflight = null;
+        }
+        if (error instanceof HistoryLoadError) {
+          // Shown inline with Retry; the socket reports its own state.
+          if (!disposed) {
+            setHistoryStatus('failed');
           }
           return null;
-        });
+        }
+        // An auth rejection keeps its own status so the session drops.
+        if (!disposed && socket.status !== 'unauthorized') {
+          setConnection('closed');
+        }
+        return null;
+      });
       inflight = { scope, promise };
       return promise;
     };
@@ -827,6 +1230,7 @@ export default function ThreadScreen() {
       if (
         threadId &&
         socket.sendUserTurn({
+          ...turnOptionsRef.current,
           text,
           thread_id: threadId,
           attachments,
@@ -840,13 +1244,16 @@ export default function ThreadScreen() {
         retryText: text,
         retryAttachments: attachments,
       });
+      if (focusedRef.current) {
+        announce(stringsRef.current.chat.sendFailed);
+      }
     };
 
     if (autoText !== null) {
       const attachments =
         autoAttachments && autoAttachments.length > 0 ? autoAttachments : undefined;
       dispatch({ type: 'reset' });
-      dispatch({ type: 'userSend', text: autoText, attachments });
+      dispatch({ type: 'userSend', text: autoText, attachments, at: Date.now() });
       void deliver(autoText, attachments);
     } else if (externalDraft) {
       // Deep-linked path text is a draft — never auto-send without consent.
@@ -856,7 +1263,7 @@ export default function ThreadScreen() {
         {
           text: strings.chat.externalPromptSend,
           onPress: () => {
-            dispatch({ type: 'userSend', text: externalDraft });
+            dispatch({ type: 'userSend', text: externalDraft, at: Date.now() });
             void deliver(externalDraft, undefined);
           },
         },
@@ -871,6 +1278,10 @@ export default function ThreadScreen() {
 
     return () => {
       disposed = true;
+      if (historyRetryTimer !== null) {
+        clearTimeout(historyRetryTimer);
+        historyRetryTimer = null;
+      }
       socket.close();
       socketRef.current = null;
       ensureThreadRef.current = null;
@@ -908,12 +1319,16 @@ export default function ThreadScreen() {
   // plus the read path when RETURNING to a thread.
   useFocusEffect(
     useCallback(() => {
+      focusedRef.current = true;
       const threadId = threadRef.current;
       if (threadId) {
         setActiveChat({ agentId, threadId });
       }
       ackThreadRead();
       return () => {
+        focusedRef.current = false;
+        // Leaving the thread ends any reply being read aloud.
+        stopReadAloud();
         const id = threadRef.current;
         if (id) {
           clearActiveChatIf({ agentId, threadId: id });
@@ -934,12 +1349,52 @@ export default function ThreadScreen() {
         return;
       }
       socketRef.current?.resume();
+      setNow(Date.now());
       if (navigation.isFocused()) {
         ackThreadRead();
       }
     });
     return () => subscription.remove();
   }, [ackThreadRead, navigation]);
+
+  // The drawer row follows this conversation's reply / approval state as the
+  // socket sees it change. The first value after a thread attaches is only a
+  // baseline: a screen that has not heard from a running turn yet must not
+  // overwrite the server's snapshot with "idle".
+  const liveActivity = liveThreadActivity(chat);
+  const reportedActivityRef = useRef<{ threadId: string; activity: ThreadActivity } | null>(null);
+  useEffect(() => {
+    const threadId = chat.threadId;
+    if (!threadId) {
+      return;
+    }
+    const previous = reportedActivityRef.current;
+    reportedActivityRef.current = { threadId, activity: liveActivity };
+    if (previous?.threadId === threadId && previous.activity !== liveActivity) {
+      reportThreadActivity(agentId, threadId, liveActivity);
+    }
+  }, [agentId, chat.threadId, liveActivity, reportThreadActivity]);
+
+  const scrollToBottom = useCallback(
+    (animated = true, knownHeight?: number) => {
+      nearBottomRef.current = true;
+      setAtBottom(true);
+      if (scrollEndTimerRef.current !== null) {
+        clearTimeout(scrollEndTimerRef.current);
+      }
+      scrollEndTimerRef.current = setTimeout(() => {
+        scrollEndTimerRef.current = null;
+      }, 450);
+      const target = knownHeight ?? contentHeightRef.current;
+      const move = animated && !reduceMotion;
+      if (target > 0) {
+        scrollRef.current?.scrollToOffset({ offset: target, animated: move });
+      } else {
+        scrollRef.current?.scrollToEnd({ animated: move });
+      }
+    },
+    [reduceMotion],
+  );
 
   const reconnect = () => {
     haptics.selection();
@@ -949,34 +1404,21 @@ export default function ThreadScreen() {
     }
   };
 
-  const scrollToBottom = useCallback((animated = true, knownHeight?: number) => {
-    nearBottomRef.current = true;
-    setAtBottom(true);
-    if (scrollEndTimerRef.current !== null) {
-      clearTimeout(scrollEndTimerRef.current);
-    }
-    scrollEndTimerRef.current = setTimeout(() => {
-      scrollEndTimerRef.current = null;
-    }, 450);
-    const target = knownHeight ?? contentHeightRef.current;
-    if (target > 0) {
-      scrollRef.current?.scrollToOffset({ offset: target, animated });
-    } else {
-      scrollRef.current?.scrollToEnd({ animated });
-    }
+  // The send time stamps the new turn and moves "today" forward with it.
+  const stampSend = useCallback((): number => {
+    const at = Date.now();
+    setNow(at);
+    return at;
   }, []);
 
   const send = (text: string, attachments?: TurnAttachment[]) => {
+    instantScrollRef.current = false;
     nearBottomRef.current = true;
     setAtBottom(true);
-    dispatch({ type: 'userSend', text, attachments });
+    dispatch({ type: 'userSend', text, attachments, at: stampSend() });
     // The user now has a reason to want notifications (an answer is coming)
     // — the one-shot permission ask belongs here, not at launch.
     askPermissionInContext();
-    // A send is a request to be connected: a socket that gave up starts over.
-    if (socketRef.current?.status === 'closed') {
-      socketRef.current.reconnect();
-    }
     void (async () => {
       const threadId = await ensureThreadRef.current?.();
       const socket = socketRef.current;
@@ -988,6 +1430,7 @@ export default function ThreadScreen() {
       if (
         threadId &&
         socketRef.current?.sendUserTurn({
+          ...turnOptionsRef.current,
           text,
           thread_id: threadId,
           attachments,
@@ -1001,9 +1444,6 @@ export default function ThreadScreen() {
         retryText: text,
         retryAttachments: attachments,
       });
-      // The rest of the queue waits until the socket is back, instead of
-      // failing one draft after another into a dead link.
-      dispatchQueue({ type: 'deliveryFailed' });
     })();
   };
 
@@ -1012,6 +1452,8 @@ export default function ThreadScreen() {
       return;
     }
     dispatch({ type: 'stopRequested' });
+    // A stopped reply did not succeed; its terminal frame stays silent.
+    replyHapticsRef.current.cancel();
     const threadId = threadRef.current;
     if (threadId) {
       socketRef.current?.cancel(threadId);
@@ -1026,234 +1468,33 @@ export default function ThreadScreen() {
       stopTimerRef.current = null;
       if (chatRef.current.stopRequested) {
         dispatch({ type: 'stopTimedOut', message: stringsRef.current.chat.stopTimedOut });
-        // The reply is released locally; the server may still hold the turn.
-        // Ask again so an inactive turn_status can release the queue.
-        dispatchQueue({ type: 'turnAbandoned' });
-        const openThread = threadRef.current;
-        if (openThread) {
-          socketRef.current?.subscribe(openThread);
+        if (focusedRef.current) {
+          announce(stringsRef.current.chat.stopTimedOut);
         }
       }
     }, STOP_TIMEOUT_MS);
   };
 
-  const sendRef = useRef(send);
-  useEffect(() => {
-    sendRef.current = send;
-  });
-
-  const submitComposer = (
-    text: string,
-    attachments?: TurnAttachment[],
-    clearChips = true,
-  ): boolean => {
-    // Queueing does not call send(), but a parked draft still needs the link
-    // back so it can leave once the reply ends.
-    if (socketRef.current?.status === 'closed') {
-      socketRef.current.reconnect();
-    }
-    if (shouldQueue(queueRef.current, chatRef.current.busy)) {
-      if (queueRef.current.items.length >= MESSAGE_QUEUE_LIMIT) {
-        haptics.notify('error');
-        Alert.alert(stringsRef.current.chat.queueFull);
-        return false;
-      }
-      dispatchQueue({ type: 'enqueue', text, attachments });
-      if (clearChips) {
-        attachmentFlow.clear();
-      }
-      return true;
-    }
+  const sendWithAttachments = (text: string, attachments?: TurnAttachment[]) => {
     send(text, attachments);
-    if (clearChips) {
-      attachmentFlow.clear();
-    }
-    return true;
+    // Chips were uploaded for this turn; the composer starts fresh.
+    attachmentFlow.clear();
+  };
+
+  // "Run the plan": as in the web dashboard, the conversation moves to Craft
+  // for this turn (the server saves the switch when it recognises the
+  // execute request) and the card goes away.
+  const executePlan = (path: string) => {
+    haptics.selection();
+    setPendingPlanPath(null);
+    conversationMode.select('craft', { persist: false });
+    turnOptionsRef.current = { ...turnOptionsRef.current, conversation_mode: 'craft' };
+    send(strings.composer.planExecuteUtterance(path));
   };
 
   const retrySend = (text: string, attachments?: TurnAttachment[]) => {
-    if (
-      shouldQueue(queueRef.current, chatRef.current.busy) &&
-      queueRef.current.items.length >= MESSAGE_QUEUE_LIMIT
-    ) {
-      haptics.notify('error');
-      Alert.alert(stringsRef.current.chat.queueFull);
-      return;
-    }
     dispatch({ type: 'clearRetry', retryText: text });
-    submitComposer(text, attachments, false);
-  };
-
-  // One parked draft per idle edge, oldest first. `done` is not idle —
-  // nextQueuedMessage waits for turn.ended.
-  useEffect(() => {
-    const next = nextQueuedMessage(queue, chat.busy);
-    if (!next || flushingIdRef.current === next.id) {
-      if (!next) {
-        flushingIdRef.current = null;
-      }
-      return;
-    }
-    flushingIdRef.current = next.id;
-    dispatchQueue({ type: 'sent', id: next.id });
-    sendRef.current(next.text, next.attachments);
-  }, [queue, chat.busy]);
-
-  const applySteerNotice = (notice: SteerNotice) => {
-    switch (notice.kind) {
-      case 'committed':
-        return;
-      case 'release':
-        dispatch({ type: 'steerReleased' });
-        return;
-      case 'drop':
-        if (notice.clientPendingIds.length > 0) {
-          dispatch({ type: 'steerDropped', clientPendingIds: notice.clientPendingIds });
-        }
-        return;
-      case 'settled':
-        dispatch({
-          type: 'steerSettled',
-          text: notice.text,
-          messageId: notice.messageId,
-          attachments: notice.attachments,
-        });
-        return;
-      case 'restore':
-        dispatch({ type: 'steerDropped', clientPendingIds: [notice.clientPendingId] });
-        if (notice.attachments && notice.attachments.length > 0) {
-          attachmentFlow.seed(notice.attachments);
-        }
-        restoreSeqRef.current += 1;
-        setRestore({ token: restoreSeqRef.current, text: notice.text });
-        return;
-      case 'alreadyDrained':
-        Alert.alert(stringsRef.current.chat.steerAlreadyDrained);
-        return;
-    }
-  };
-
-  useEffect(() => {
-    // The socket calls this after paint. Refreshing it here keeps the latest
-    // queue and steer handlers without putting the socket in this effect.
-    outboundRef.current = (frame: ServerFrame) => {
-      dispatchQueue({ type: 'frame', frame });
-      const result = reduceSteer(steerRef.current, { type: 'frame', frame });
-      if (result.state !== steerRef.current) {
-        steerRef.current = result.state;
-        setSteer(result.state);
-      }
-      for (const notice of result.notices) {
-        applySteerNotice(notice);
-      }
-    };
-  });
-
-  const cancelQueued = (id: string) => {
-    haptics.impact('light');
-    dispatchQueue({ type: 'cancel', id });
-  };
-
-  const editQueued = (id: string) => {
-    const item = queueRef.current.items.find(entry => entry.id === id);
-    if (!item) {
-      return;
-    }
-    haptics.selection();
-    dispatchQueue({ type: 'cancel', id });
-    if (item.attachments && item.attachments.length > 0) {
-      attachmentFlow.seed(item.attachments);
-    }
-    restoreSeqRef.current += 1;
-    setRestore({ token: restoreSeqRef.current, text: item.text });
-  };
-
-  const steerQueued = (id: string) => {
-    const item = queueRef.current.items.find(entry => entry.id === id);
-    const threadId = threadRef.current;
-    const socket = socketRef.current;
-    if (!item || !threadId || !socket) {
-      return;
-    }
-    haptics.impact('light');
-    const result = reduceSteer(steerRef.current, {
-      type: 'commit',
-      text: item.text,
-      attachments: item.attachments,
-    });
-    const committed = result.notices.find(notice => notice.kind === 'committed');
-    if (!committed || committed.kind !== 'committed') {
-      return;
-    }
-    steerRef.current = result.state;
-    setSteer(result.state);
-    dispatchQueue({ type: 'sent', id: item.id });
-    dispatch({
-      type: 'steerInserted',
-      clientPendingId: committed.clientPendingId,
-      text: item.text,
-      attachments: item.attachments,
-    });
-    const turnId = result.state.activeTurnId;
-    const sent = socket.sendUserTurn({
-      text: item.text,
-      thread_id: threadId,
-      attachments: item.attachments,
-      delivery: 'auto',
-      client_pending_id: committed.clientPendingId,
-      ...(turnId ? { expected_turn_id: turnId } : {}),
-    });
-    if (sent) {
-      return;
-    }
-    // The socket was down. Put the draft back; a normal send would fail the same way.
-    dispatch({ type: 'steerDropped', clientPendingIds: [committed.clientPendingId] });
-    const rolled = reduceSteer(steerRef.current, {
-      type: 'dropPending',
-      clientPendingId: committed.clientPendingId,
-    });
-    steerRef.current = rolled.state;
-    setSteer(rolled.state);
-    dispatchQueue({ type: 'prepend', text: item.text, attachments: item.attachments });
-  };
-
-  const withdrawSteer = (clientPendingId: string) => {
-    const session = steerRef.current;
-    const pending = session.pending.find(item => item.clientPendingId === clientPendingId);
-    const threadId = threadRef.current;
-    if (!pending || !threadId) {
-      return;
-    }
-    if (!steerCanWithdraw(session, clientPendingId)) {
-      Alert.alert(stringsRef.current.chat.steerPendingAck);
-      return;
-    }
-    haptics.impact('light');
-    const marked = reduceSteer(session, {
-      type: 'withdrawing',
-      clientPendingId,
-      value: true,
-    });
-    steerRef.current = marked.state;
-    setSteer(marked.state);
-    const sent = socketRef.current?.sendFrame({
-      type: 'steer_remove',
-      thread_id: threadId,
-      turn_id: session.activeTurnId ?? '',
-      client_pending_id: pending.clientPendingId,
-      pending_id: pending.pendingId,
-    });
-    if (sent) {
-      return;
-    }
-    const unmarked = reduceSteer(steerRef.current, {
-      type: 'withdrawing',
-      clientPendingId,
-      value: false,
-    });
-    steerRef.current = unmarked.state;
-    setSteer(unmarked.state);
-    Alert.alert(stringsRef.current.chat.steerPendingAck);
+    send(text, attachments);
   };
 
   const decideHitl = (answer: HitlAnswer) => {
@@ -1263,9 +1504,9 @@ export default function ThreadScreen() {
     if (deviceCall) {
       dispatch({ type: 'hitlDecide' });
       if (answer.choices[HITL_PLAIN_CHOICE_KEY] === 'reject') {
-        deviceTools.cancel();
+        deviceTools.cancel(deviceCall.callId);
       } else {
-        deviceTools.approve();
+        deviceTools.approve(deviceCall.callId);
       }
       return;
     }
@@ -1281,8 +1522,16 @@ export default function ThreadScreen() {
     // One decision per action request — the server checks
     // `len(decisions) == len(action_requests)`.
     const actions = pending?.actions ?? [];
-    const decisions: HitlDecision[] =
-      actions.length > 0
+    // A chat-wide choice approves every action and stores the policy on the
+    // thread before the run continues.
+    const sessionTools = answer.session ? sessionApprovalTools(actions) : null;
+    const nextPolicy =
+      answer.session && sessionTools
+        ? nextSessionPolicy(hitlPolicy, answer.session, sessionTools)
+        : undefined;
+    const decisions: HitlDecision[] = nextPolicy
+      ? actions.map(() => ({ type: 'approve' }))
+      : actions.length > 0
         ? actions.map((action, index) => {
             const explicit = answer.choices[String(index)];
             if (action.name === ASK_USER_TOOL_NAME) {
@@ -1305,15 +1554,26 @@ export default function ThreadScreen() {
                 ? { type: 'reject' }
                 : { type: 'approve' },
             ];
-    dispatch({ type: 'hitlDecide', userMessage: answer.message });
+    dispatch({
+      type: 'hitlDecide',
+      userMessage: answer.display ?? answer.message,
+      at: Date.now(),
+    });
+    if (nextPolicy) {
+      setPolicyState({ threadId, policy: nextPolicy });
+    }
     const controller = new AbortController();
     hitlAbortRef.current = controller;
-    const run = { sawTerminal: false, sawError: false };
+    const run = { timedOut: false, sawTerminal: false };
+    const timeout = setTimeout(() => {
+      run.timedOut = true;
+      controller.abort();
+    }, HITL_TIMEOUT_MS);
     void (async () => {
       try {
         await new ChatApi(httpClientRef.current).resumeHitl(
           agentId,
-          { thread_id: threadId, pending_id: pendingId, decisions },
+          { thread_id: threadId, pending_id: pendingId, decisions, hitl_policy: nextPolicy },
           frame => {
             // Late frames after abort / unmount are ignored.
             if (controller.signal.aborted) {
@@ -1326,16 +1586,9 @@ export default function ThreadScreen() {
             ) {
               run.sawTerminal = true;
             }
-            if (frame.type === 'error') {
-              run.sawError = true;
-            }
             handleFrame(frame);
           },
-          {
-            signal: controller.signal,
-            fetch: streamingFetch,
-            idleTimeoutMs: HITL_IDLE_TIMEOUT_MS,
-          },
+          { signal: controller.signal },
         );
         if (controller.signal.aborted) {
           return;
@@ -1344,39 +1597,26 @@ export default function ThreadScreen() {
           // Stream closed without a terminal frame — release the busy state.
           handleFrame({ type: 'turn_status', thread_id: threadId, active: false });
         }
-        if (run.sawError) {
-          // The pause expired or the resume failed: the error is on screen
-          // and no card comes back. Re-read the thread so it shows what happened.
-          reloadHistoryRef.current?.();
-        }
-      } catch (error) {
-        // Unmount aborts silently.
-        if (controller.signal.aborted) {
-          return;
-        }
-        if (error instanceof ResumeStreamInterrupted) {
-          if (run.sawTerminal) {
-            // The turn already ended; only the connection close was messy.
-            return;
-          }
-          // The server already resolved the pause, so the card must not come
-          // back. The rest of the turn lands in the thread history.
+      } catch {
+        // Unmount aborts silently; a timeout or network error surfaces.
+        if (!controller.signal.aborted || run.timedOut) {
+          // Restore the pending so the same pause can be retried — the answer
+          // is not lost with the failed request.
           dispatch({
             type: 'hitlFailed',
-            message: stringsRef.current.chat.hitlInterrupted,
-            restore: null,
+            message: stringsRef.current.chat.hitlFailed,
+            restore: pending ?? null,
           });
-          reloadHistoryRef.current?.();
+          if (nextPolicy) {
+            // Whether the server stored the policy is unknown now; forget the
+            // optimistic value so the restored card looks it up again.
+            setPolicyState(null);
+          }
+          void reloadHistoryRef.current?.();
           return;
         }
-        // The request never reached the server's resume: restore the pending
-        // so the same pause can be retried — the answer is not lost.
-        dispatch({
-          type: 'hitlFailed',
-          message: stringsRef.current.chat.hitlFailed,
-          restore: pending ?? null,
-        });
       } finally {
+        clearTimeout(timeout);
         if (hitlAbortRef.current === controller) {
           hitlAbortRef.current = null;
         }
@@ -1385,8 +1625,36 @@ export default function ThreadScreen() {
     })();
   };
 
+  // Back to asking before every tool in this chat (the composer notice).
+  const resetHitlPolicy = () => {
+    const threadId = threadRef.current;
+    if (!threadId || policyResetting) {
+      return;
+    }
+    haptics.selection();
+    setPolicyResetting(true);
+    new ThreadsApi(httpClientRef.current)
+      .update(agentId, threadId, { hitl_policy: ASK_POLICY })
+      .then(row => {
+        const echoed = parseHitlSessionPolicy((row as { hitl_policy?: unknown }).hitl_policy);
+        setPolicyState({ threadId, policy: echoed ?? ASK_POLICY });
+      })
+      .catch(() => {
+        haptics.notify('error');
+        Alert.alert(stringsRef.current.chat.hitlPolicyResetFailed);
+      })
+      .finally(() => {
+        setPolicyResetting(false);
+      });
+  };
+
   const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    scrollOffsetRef.current = contentOffset.y;
+    viewportHeightRef.current = layoutMeasurement.height;
+    if (holdProcessScrollRef.current) {
+      return;
+    }
     const near = contentOffset.y + layoutMeasurement.height >= contentSize.height - 96;
     if (!near && scrollEndTimerRef.current !== null) {
       // Mid-flight layout/animation frames while scrolling to the bottom must
@@ -1401,20 +1669,379 @@ export default function ThreadScreen() {
   };
 
   const onScrollBeginDrag = () => {
+    // Reaching the top only pages history once the user scrolls: the list
+    // starts at the top for a frame before it lands on the newest message.
+    userDraggedRef.current = true;
     if (scrollEndTimerRef.current !== null) {
       clearTimeout(scrollEndTimerRef.current);
       scrollEndTimerRef.current = null;
     }
   };
 
-  // Expanding grows the transcript below the fold; treat it as "read to the
-  // end" so the existing autoscroll brings the details into view.
+  // Opening the trace grows the row in place. Follow-the-end would scroll
+  // that row away, so hold the viewport until the height animation settles,
+  // then resume only if the reader is still at the bottom.
   const onProcessToggle = useCallback((expanded: boolean) => {
+    holdProcessScrollRef.current = true;
     if (expanded) {
-      nearBottomRef.current = true;
-      setAtBottom(true);
+      nearBottomRef.current = false;
     }
+    if (scrollEndTimerRef.current !== null) {
+      clearTimeout(scrollEndTimerRef.current);
+      scrollEndTimerRef.current = null;
+      scrollRef.current?.scrollToOffset({
+        offset: scrollOffsetRef.current,
+        animated: false,
+      });
+    }
+    if (processScrollHoldTimerRef.current !== null) {
+      clearTimeout(processScrollHoldTimerRef.current);
+    }
+    processScrollHoldTimerRef.current = setTimeout(() => {
+      processScrollHoldTimerRef.current = null;
+      const viewport = viewportHeightRef.current;
+      const near =
+        viewport > 0 && scrollOffsetRef.current + viewport >= contentHeightRef.current - 96;
+      nearBottomRef.current = near;
+      holdProcessScrollRef.current = false;
+      setAtBottom(near);
+    }, motion.sheet + 150);
   }, []);
+
+  const retryHistory = () => {
+    haptics.selection();
+    setHistoryStatus('loading');
+    reconnect();
+  };
+
+  // One older page onto the rows already read; the transcript is rebuilt
+  // from all of them so an exchange cut by the page edge comes out whole.
+  const loadOlder = async () => {
+    const offset = olderOffsetRef.current;
+    const threadId = existingThreadId;
+    if (offset === null || threadId === null || loadingOlderRef.current) {
+      return;
+    }
+    loadingOlderRef.current = true;
+    setOlderState('loading');
+    // Reading back through the thread: the rows land above the viewport
+    // (maintainVisibleContentPosition holds it), so do not pull the list
+    // down to the newest message when they arrive.
+    if (chatRef.current.turns.length > 0) {
+      nearBottomRef.current = false;
+    }
+    const threads = new ThreadsApi(httpClientRef.current);
+    let older: HistoryMessage[] = [];
+    let next: number | null = offset;
+    try {
+      // Rows stored since the first read shift the offsets toward the
+      // present, so a page can be all overlap or all newer rows (this
+      // session's turns); step past a few of those instead of stalling.
+      for (let hop = 0; hop < OLDER_PAGE_HOPS && next !== null; hop += 1) {
+        const page = normalizeHistoryPage(
+          await threads.history(agentId, threadId, { limit: HISTORY_PAGE_SIZE, offset: next }),
+        );
+        if (!mountedRef.current) {
+          return;
+        }
+        if (page.loading) {
+          throw new HistoryLoadError();
+        }
+        older = olderHistoryRows(page.messages, historyRowsRef.current);
+        next = nextHistoryOffset(next, page.limit ?? HISTORY_PAGE_SIZE, page.hasMore);
+        if (older.length > 0) {
+          break;
+        }
+      }
+    } catch {
+      // Keep the offset: "Show earlier" stays and tries the same page again.
+      olderFailedRef.current = true;
+      if (mountedRef.current) {
+        loadingOlderRef.current = false;
+        setOlderState('more');
+      }
+      return;
+    }
+    olderFailedRef.current = false;
+    const rows = older.length > 0 ? [...older, ...historyRowsRef.current] : historyRowsRef.current;
+    historyRowsRef.current = rows;
+    olderOffsetRef.current = next;
+    dispatch({
+      type: 'olderHistoryLoaded',
+      threadId,
+      turns: replayTurnsFromHistory(agentId, rows),
+    });
+    loadingOlderRef.current = false;
+    setOlderState(next === null ? 'none' : 'more');
+  };
+
+  // A newest page made only of tool rows leaves nothing to show; read back
+  // until there is a message (or the thread runs out) instead of a blank list.
+  useEffect(() => {
+    if (
+      historyStatus === 'idle' &&
+      olderState === 'more' &&
+      chat.turns.length === 0 &&
+      !olderFailedRef.current
+    ) {
+      void loadOlder();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [historyStatus, olderState, chat.turns.length]);
+
+  const showEarlier = () => {
+    haptics.selection();
+    void loadOlder();
+  };
+  const openMessageMenu = useCallback((target: MessageMenuTarget) => {
+    haptics.impact('medium');
+    setMessageMenu(target);
+  }, []);
+
+  // Only the composer is refilled: the server keeps the thread as it is, and
+  // the edited text goes out as a new turn. Attachments of the original
+  // message are not put back — the text is what gets edited, and files are
+  // added again with "+". Runs once the menu is off screen, so the focus (and
+  // the keyboard) land on the composer rather than on the closing sheet.
+  const editInComposer = useCallback(
+    (text: string) => {
+      const composer = composerRef.current;
+      if (!composer) {
+        return;
+      }
+      if (!editReplacesDraft(composer.draft(), text)) {
+        composer.fill(text);
+        return;
+      }
+      Alert.alert(strings.chat.replaceDraftTitle, strings.chat.replaceDraftMessage, [
+        { text: strings.common.cancel, style: 'cancel' },
+        {
+          text: strings.chat.replaceDraft,
+          style: 'destructive',
+          onPress: () => composerRef.current?.fill(text),
+        },
+      ]);
+    },
+    [strings],
+  );
+
+  // The source thread stays as it is; the branch opens on top of it, so Back
+  // returns here. Opening it registers the new thread, which refreshes the
+  // drawer.
+  const forkFrom = useCallback(
+    async (request: ForkRequest) => {
+      const threadId = chatRef.current.threadId;
+      if (!threadId || forkingRef.current) {
+        return;
+      }
+      forkingRef.current = true;
+      try {
+        const created = await new ThreadsApi(httpClientRef.current).fork(
+          agentId,
+          threadId,
+          request,
+        );
+        haptics.notify('success');
+        router.push({
+          pathname: '/chat/[threadId]',
+          params: {
+            threadId: 'open',
+            agent: agentId,
+            thread: created.thread_id,
+            ...(created.title ? { title: created.title } : {}),
+          },
+        });
+      } catch (error) {
+        haptics.notify('error');
+        const unsupported = error instanceof OctopApiError && error.isMissingEndpoint;
+        if (unsupported) {
+          setForkSupported(false);
+        }
+        Alert.alert(
+          strings.chat.forkReply,
+          unsupported ? strings.chat.forkUnsupported : strings.chat.forkFailed,
+        );
+      } finally {
+        forkingRef.current = false;
+      }
+    },
+    [agentId, router, strings],
+  );
+
+  const {
+    available: shareAvailable,
+    active: shareActive,
+    ensureUrl: ensureShareUrl,
+    revoke: revokeShare,
+  } = useThreadShare(agentId, chat.threadId, connection === 'open');
+
+  useEffect(() => {
+    if (notice === null) {
+      return undefined;
+    }
+    const timer = setTimeout(() => setNotice(null), 2400);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  const flashNotice = useCallback((text: string) => {
+    setNotice(text);
+    AccessibilityInfo.announceForAccessibility(text);
+  }, []);
+
+  // Share and Copy mint the link on first use; the More menu already told
+  // what the page shows.
+  const shareLinkUrl = useCallback(async (): Promise<string | null> => {
+    try {
+      return await ensureShareUrl();
+    } catch {
+      haptics.notify('error');
+      Alert.alert(strings.chat.shareConversation, strings.chat.shareFailed);
+      return null;
+    }
+  }, [ensureShareUrl, strings]);
+
+  const shareConversation = useCallback(async () => {
+    const url = await shareLinkUrl();
+    if (url) {
+      await shareUrl(url);
+    }
+  }, [shareLinkUrl]);
+
+  const copyConversationLink = useCallback(async () => {
+    const url = await shareLinkUrl();
+    if (url && (await copyText(url))) {
+      flashNotice(strings.chat.linkCopied);
+    }
+  }, [flashNotice, shareLinkUrl, strings]);
+
+  const confirmStopSharing = useCallback(() => {
+    Alert.alert(strings.chat.stopSharingTitle, strings.chat.stopSharingMessage, [
+      { text: strings.common.cancel, style: 'cancel' },
+      {
+        text: strings.chat.stopSharing,
+        style: 'destructive',
+        onPress: () => {
+          revokeShare().then(
+            () => {
+              haptics.notify('success');
+              flashNotice(strings.chat.sharingStopped);
+            },
+            () => {
+              haptics.notify('error');
+              Alert.alert(strings.chat.stopSharing, strings.chat.stopSharingFailed);
+            },
+          );
+        },
+      },
+    ]);
+  }, [flashNotice, revokeShare, strings]);
+
+  // Holds a choice until the menu has left the screen; see `onDismissed`.
+  // The message menu and the More menu share it: one sheet is up at a time.
+  const afterMessageMenu = useCallback((run: () => void) => {
+    afterMessageMenuRef.current = run;
+  }, []);
+
+  const onMessageMenuDismissed = useCallback(() => {
+    const next = afterMessageMenuRef.current;
+    afterMessageMenuRef.current = null;
+    next?.();
+  }, []);
+
+  const messageMenuItems = (target: MessageMenuTarget): ActionSheetItem[] => {
+    // A paused approval keeps the turn open on the server, so no branch then.
+    const fork =
+      forkSupported && target.turnId !== undefined && chat.threadId !== null && !chat.busy
+        ? forkRequest(chat.turns, target.turnId)
+        : null;
+    return messageActions(target.kind, target.text, {
+      busy: chat.streaming || chat.stopRequested,
+      canRegenerate: target.onRegenerate !== undefined,
+      canFork: fork !== null,
+    }).map(action => {
+      switch (action) {
+        case 'copy':
+          return {
+            label: strings.chat.copyMessage,
+            onPress: () => {
+              void copyText(target.text);
+            },
+          };
+        case 'select':
+          return {
+            label: strings.chat.selectText,
+            onPress: () => {
+              const text =
+                target.kind === 'assistant' ? markdownPlainText(target.text) : target.text;
+              afterMessageMenu(() => setSelectSheet({ open: true, text }));
+            },
+          };
+        case 'edit':
+          return {
+            label: strings.chat.editMessage,
+            onPress: () => {
+              afterMessageMenu(() => editInComposer(target.text));
+            },
+          };
+        case 'share':
+          return {
+            label: strings.chat.shareReply,
+            onPress: () => {
+              void shareText(target.text);
+            },
+          };
+        case 'regenerate':
+          return {
+            label: strings.chat.regenerate,
+            onPress: () => target.onRegenerate?.(),
+          };
+        case 'fork':
+          return {
+            label: strings.chat.forkReply,
+            onPress: () => {
+              if (fork) {
+                void forkFrom(fork);
+              }
+            },
+          };
+      }
+    });
+  };
+
+  const shareMenuItems: ActionSheetItem[] = conversationShareActions(shareActive).map(action => {
+    switch (action) {
+      case 'share':
+        return {
+          label: strings.chat.shareLink,
+          // The system share sheet needs the action sheet gone first.
+          onPress: () => afterMessageMenu(() => void shareConversation()),
+        };
+      case 'copy':
+        return {
+          label: strings.chat.copyLink,
+          onPress: () => {
+            void copyConversationLink();
+          },
+        };
+      case 'stop':
+        return {
+          label: strings.chat.stopSharing,
+          destructive: true,
+          onPress: () => afterMessageMenu(confirmStopSharing),
+        };
+    }
+  });
+
+  const openCitation = useCallback(
+    (citation: KnowledgeCitation) => {
+      haptics.selection();
+      router.push({
+        pathname: '/knowledge/[kbId]/[docId]',
+        params: { kbId: citation.kbId, docId: citation.docId, title: citation.filename },
+      });
+    },
+    [router],
+  );
 
   const jumpToLatest = () => {
     haptics.impact('light');
@@ -1467,8 +2094,13 @@ export default function ThreadScreen() {
       ? { tools: traceTools, thinking: traceThinking }
       : { tools: chat.process.tools, thinking: chat.process.thinking };
   const processVisible = processCounts.tools + processCounts.thinking > 0;
+  // A reply resumed on reopen starts as an empty answer until its first token.
   const showTyping =
-    chat.streaming && (lastTurn === null || lastTurn.kind === 'user' || lastTurn.kind === 'hitl');
+    chat.streaming &&
+    (lastTurn === null ||
+      lastTurn.kind === 'user' ||
+      lastTurn.kind === 'hitl' ||
+      (lastTurn.kind === 'assistant' && !lastTurn.text));
   // Once an answer or HITL card exists, the process row belongs at the start
   // of that turn; while still streaming before text arrives, the footer shows it.
   const processInFooter =
@@ -1484,7 +2116,9 @@ export default function ThreadScreen() {
             tools={processCounts.tools}
             thinking={processCounts.thinking}
             steps={chat.trace}
+            defaultExpanded={chatPreferences.expandThinking}
             onToggle={onProcessToggle}
+            labelTool={toolLabel}
           />
         ) : null}
         {showTyping ? <TypingDots label={strings.chat.replying} /> : null}
@@ -1496,7 +2130,7 @@ export default function ThreadScreen() {
       </View>
     ) : null;
 
-  const renderTurn = ({ item, index }: { item: ChatTurn; index: number }) => {
+  const renderTurnBody = (item: ChatTurn, index: number) => {
     switch (item.kind) {
       case 'user':
         return (
@@ -1504,12 +2138,12 @@ export default function ThreadScreen() {
             text={item.text}
             attachments={item.attachments}
             agentId={agentId}
-            access={fileAccess}
-            onOpenImage={setViewerImage}
-            withdrawLabel={item.steerPending ? strings.chat.steerWithdraw : undefined}
-            onWithdraw={
-              item.steerPending ? () => withdrawSteer(item.id.slice('steer:'.length)) : undefined
-            }
+            fileAccess={fileAccess}
+            textScale={textScale}
+            speakerLabel={strings.chat.speakerYou}
+            onMenu={openMessageMenu}
+            menuHint={strings.a11y.messageActions}
+            onPressImage={setViewerImage}
           />
         );
       case 'error': {
@@ -1535,11 +2169,14 @@ export default function ThreadScreen() {
             questions={item.questions}
             allowedDecisions={item.allowedDecisions}
             actions={item.actions}
+            calls={item.calls}
+            toolLabel={toolLabel}
+            sessionTools={
+              hitlPolicy && !chat.hitl?.deviceCall ? sessionApprovalTools(item.actions) : null
+            }
             approveLabel={strings.chat.hitlApprove}
             rejectLabel={strings.chat.hitlReject}
             submitLabel={strings.chat.hitlSubmit}
-            multiSelectHint={strings.chat.hitlMultiSelect}
-            answerPlaceholder={strings.chat.hitlAnswerPlaceholder}
             onDecide={decideHitl}
             onCardLayout={onHitlLayout}
           />
@@ -1554,6 +2191,7 @@ export default function ThreadScreen() {
               thinking={item.process.thinking}
               steps={item.process.steps}
               onToggle={onProcessToggle}
+              labelTool={toolLabel}
             />
             {card}
           </View>
@@ -1566,6 +2204,8 @@ export default function ThreadScreen() {
         const prompt = isLast ? promptBefore(chat.turns, index) : null;
         return (
           <AssistantTurnItem
+            id={item.id}
+            speaker={speakerName}
             text={item.text}
             streaming={chat.streaming && isLast}
             mdStyles={mdStyles}
@@ -1573,7 +2213,13 @@ export default function ThreadScreen() {
             onLinkPress={onMarkdownLink}
             process={item.process}
             onProcessToggle={onProcessToggle}
+            citations={item.citations}
+            onOpenCitation={openCitation}
+            labelTool={toolLabel}
             onRegenerate={prompt ? () => retrySend(prompt.text, prompt.attachments) : undefined}
+            onMenu={openMessageMenu}
+            readAloud={readAloud.available ? readAloud.toggle : undefined}
+            readAloudPhase={readAloud.activeId === item.id ? readAloud.phase : null}
             files={item.files}
             fileAccess={fileAccess}
             onOpenImage={setViewerImage}
@@ -1581,6 +2227,23 @@ export default function ThreadScreen() {
         );
       }
     }
+  };
+
+  // Captions live inside the row above their message, so keys and the
+  // virtualized layout stay one row per turn.
+  const separators = useMemo(
+    () => timeSeparators(chat.turns.map(turnTime), now, strings.time),
+    [chat.turns, now, strings.time],
+  );
+
+  const renderTurn = ({ item, index }: { item: ChatTurn; index: number }) => {
+    const separator = separators[index];
+    return (
+      <>
+        {separator ? <TimeSeparator label={separator} /> : null}
+        {renderTurnBody(item, index)}
+      </>
+    );
   };
 
   // Only an abnormal connection earns a subtitle: the signed-in account is
@@ -1604,6 +2267,102 @@ export default function ThreadScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connection, connectionIssue]);
 
+  // The connection can take a new turn (a blip still rides out in `send`).
+  const sendable =
+    connection === 'open' ||
+    connection === 'connecting' ||
+    connection === 'reconnecting' ||
+    connection === 'idle';
+
+  const speakerName =
+    drawerGroups.find(group => group.agentId === agentId)?.name ?? strings.chat.speakerAssistant;
+
+  // Voice call: the expert on the line, and the thread its tasks run in.
+  const callGroup = drawerGroups.find(group => group.agentId === agentId);
+  const callExpert = {
+    agentId,
+    name: callGroup?.name ?? params.title ?? strings.chat.agentName,
+    iconName: callGroup?.iconName,
+    iconUrl: callGroup?.iconUrl,
+    color: callGroup?.color,
+  };
+  const callView = useMemo(
+    () => ({
+      turns: chat.turns,
+      busy: chat.busy,
+      hitl: chat.hitl ? { summary: chat.hitl.summary } : null,
+      trace: chat.trace,
+    }),
+    [chat.turns, chat.busy, chat.hitl, chat.trace],
+  );
+  const callThread: VoiceCallThread = {
+    view: callView,
+    send: sendable && !runtime.blocked ? text => send(text) : null,
+    stop,
+    decide: approve => {
+      const pending = chatRef.current.hitl;
+      // A question needs words, not a yes or no: it waits for the chat.
+      if (!pending || pending.actionType === 'question') {
+        return false;
+      }
+      const choice = approve ? 'approve' : 'reject';
+      const actions = pending.actions ?? [];
+      decideHitl({
+        choices:
+          actions.length > 0
+            ? Object.fromEntries(actions.map((_, index) => [String(index), choice]))
+            : { [HITL_PLAIN_CHOICE_KEY]: choice },
+      });
+      return true;
+    },
+  };
+
+  const dial = async () => {
+    const microphone = await getMicPermission();
+    const step = callPreflight({
+      hasKey: callSettings.keyHint !== null,
+      microphone,
+      injectedMicrophone: callAudio.usesInjectedMicrophone(),
+    });
+    if (step === 'dial') {
+      setCalling(true);
+    } else {
+      setCallSheet(step);
+    }
+  };
+
+  // Opened from the chat home's phone: dial once the call settings are read.
+  const callOnOpen = useRef(params[CALL_ON_OPEN_PARAM] === '1');
+  useEffect(() => {
+    if (callOnOpen.current && callSettings.ready && voiceCallAudioSupported) {
+      callOnOpen.current = false;
+      void dial();
+    }
+  });
+
+  const continueAfterExplainer = async () => {
+    const microphone = await requestMicPermission();
+    if (microphone === 'granted') {
+      setCalling(true);
+    } else if (microphone === 'denied') {
+      setCallSheet('microphoneDenied');
+    }
+  };
+
+  const historyBanner =
+    historyStatus === 'failed' ? (
+      <EmptyState
+        inline
+        title={strings.chat.historyFailed}
+        hint={strings.chat.historyFailedHint}
+        action={{
+          label: strings.chat.historyRetry,
+          onPress: retryHistory,
+          testID: 'chat-history-retry',
+        }}
+      />
+    ) : undefined;
+
   return (
     <View style={[styles.screen, { backgroundColor: tokens.bg }]}>
       <SafeAreaView edges={TOP_EDGES} style={styles.safe}>
@@ -1615,17 +2374,32 @@ export default function ThreadScreen() {
         >
           <ScreenHeader
             title={params.title ?? internalPrompt ?? strings.chat.agentName}
-            subtitle={headerSubtitle}
+            subtitle={headerSubtitle ?? notice ?? undefined}
             onMenu={openDrawer}
+            onCall={
+              voiceCallAudioSupported && callSettings.ready
+                ? () => {
+                    haptics.impact('light');
+                    void dial();
+                  }
+                : undefined
+            }
+            callLabel={strings.call.start}
+            onMore={
+              shareAvailable
+                ? () => {
+                    haptics.selection();
+                    setShareMenuOpen(true);
+                  }
+                : undefined
+            }
             onCompose={() => {
               haptics.selection();
               markFreshChatRise();
               navigation.setOptions?.({ animation: 'none' });
-              if (router.canGoBack()) {
-                router.dismissTo('/chat');
-              } else {
-                router.replace('/chat');
-              }
+              // The chat stack is anchored on its home, so it is always under
+              // this thread.
+              router.dismissTo('/chat');
             }}
           />
           <View style={styles.listWrap}>
@@ -1636,18 +2410,50 @@ export default function ThreadScreen() {
               keyExtractor={turnKey}
               renderItem={renderTurn}
               ItemSeparatorComponent={TurnSeparator}
+              // Always present (renders nothing without older rows) so the
+              // header offset maintainVisibleContentPosition applies is stable.
+              ListHeaderComponent={
+                <>
+                  {historyBanner}
+                  <OlderHistoryHeader
+                    state={olderState}
+                    label={strings.chat.showEarlier}
+                    loadingLabel={strings.chat.loadingEarlier}
+                    onPress={showEarlier}
+                  />
+                </>
+              }
               ListFooterComponent={footer ?? undefined}
+              ListEmptyComponent={
+                historyStatus === 'loading' ? (
+                  <ChatSkeleton testID="chat-history-loading" />
+                ) : undefined
+              }
+              onStartReached={() => {
+                if (userDraggedRef.current) {
+                  void loadOlder();
+                }
+              }}
+              onStartReachedThreshold={0.5}
+              maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
               onScroll={onScroll}
               onScrollBeginDrag={onScrollBeginDrag}
               scrollEventThrottle={16}
+              onLayout={event => {
+                viewportHeightRef.current = event.nativeEvent.layout.height;
+              }}
               onContentSizeChange={(_width, height) => {
                 contentHeightRef.current = height;
+                if (holdProcessScrollRef.current) {
+                  return;
+                }
                 if (nearBottomRef.current) {
-                  scrollToBottom(true, height);
+                  scrollToBottom(!instantScrollRef.current, height);
+                  instantScrollRef.current = false;
                 }
               }}
               style={styles.scroll}
-              contentContainerStyle={styles.content}
+              contentContainerStyle={[styles.content, gutters]}
               // Drag the transcript to put the keyboard away, as in Messages.
               keyboardDismissMode="interactive"
               keyboardShouldPersistTaps="handled"
@@ -1658,7 +2464,7 @@ export default function ThreadScreen() {
               <Animated.View
                 entering={reduceMotion ? JUMP_ENTER_REDUCED : JUMP_ENTER}
                 exiting={reduceMotion ? JUMP_EXIT_REDUCED : JUMP_EXIT}
-                style={styles.jumpWrap}
+                style={[styles.jumpWrap, { right: gutters.paddingRight }]}
               >
                 <PressableScale
                   accessibilityRole="button"
@@ -1668,73 +2474,137 @@ export default function ThreadScreen() {
                   // 36pt disc + 4pt slop on each side = the 44pt target.
                   hitSlop={4}
                   onPress={jumpToLatest}
-                  style={[
-                    styles.jump,
-                    {
+                >
+                  <GlassSurface
+                    glassStyle="regular"
+                    interactive
+                    style={styles.jump}
+                    fallbackStyle={{
                       backgroundColor: tokens.surface,
                       borderColor: tokens.borderSubtle,
                       shadowColor: tokens.shadow,
-                    },
-                  ]}
-                >
-                  <ChevronDown size={20} color={tokens.textSecondary} />
+                    }}
+                  >
+                    <ChevronDown size={20} color={tokens.textSecondary} />
+                  </GlassSurface>
                 </PressableScale>
               </Animated.View>
             ) : null}
           </View>
-          <View style={styles.inputWrap}>
-            <QueuedDrafts
-              items={queue.items}
-              title={strings.chat.queued}
-              steerLabel={strings.chat.steer}
-              editLabel={strings.chat.steerEdit}
-              cancelLabel={strings.chat.queuedCancel}
-              onSteer={steerQueued}
-              onEdit={editQueued}
-              onCancel={cancelQueued}
+          {calling ? (
+            <VoiceCallScreen
+              expert={callExpert}
+              thread={callThread}
+              onClose={() => setCalling(false)}
+              onOpenSettings={() => router.push('/voice-call')}
             />
-            {connection === 'closed' && connectionIssue ? (
-              <Animated.View
-                entering={reduceMotion ? undefined : NOTICE_ENTER}
-                exiting={reduceMotion ? undefined : NOTICE_EXIT}
-                style={[
-                  styles.reconnectBar,
-                  { backgroundColor: tokens.overlaySubtle, borderColor: tokens.borderSubtle },
-                ]}
-              >
-                <Text style={[styles.reconnectText, { color: tokens.textSecondary }]}>
-                  {strings.chat.disconnected}
-                </Text>
-                <PressableScale
-                  accessibilityRole="button"
-                  accessibilityLabel={strings.chat.reconnect}
-                  testID="chat-reconnect"
-                  onPress={reconnect}
-                  style={[styles.errorAction, { backgroundColor: tokens.surface }]}
-                >
-                  <Text style={[styles.errorActionLabel, { color: tokens.textPrimary }]}>
-                    {strings.chat.reconnect}
-                  </Text>
-                </PressableScale>
-              </Animated.View>
+          ) : null}
+          <VoiceCallSheet
+            kind={callSheet}
+            expertName={callExpert.name}
+            onClose={() => setCallSheet(null)}
+            onContinue={() => void continueAfterExplainer()}
+            onOpenCallSettings={() => router.push('/voice-call')}
+          />
+          {voiceMode ? (
+            <VoiceModeScreen
+              title={params.title ?? internalPrompt ?? strings.chat.agentName}
+              turns={chat.turns}
+              busy={chat.busy}
+              waitingOnUser={chat.hitl !== null}
+              canSend={sendable}
+              onSend={text => send(text)}
+              onStopReply={stop}
+              onClose={() => setVoiceMode(false)}
+            />
+          ) : null}
+          <View style={[styles.inputWrap, gutters]}>
+            <AgentRuntimeBanner
+              agentName={params.title ?? strings.chat.agentName}
+              phase={runtime.phase}
+              lastError={runtime.lastError}
+              canManage={runtime.canManage}
+              actionError={runtime.actionError}
+              onStart={() => void runtime.start()}
+            />
+            {hitlPolicy && isBypassPolicy(hitlPolicy) ? (
+              <HitlPolicyNotice
+                policy={hitlPolicy}
+                resetting={policyResetting}
+                onReset={resetHitlPolicy}
+              />
+            ) : null}
+            {pendingPlanPath && showPlanReady(conversationMode.mode, pendingPlanPath) ? (
+              <View style={styles.planReady}>
+                <PlanReadyCard
+                  title={strings.composer.planReadyTitle}
+                  body={strings.composer.planReadyBody(pendingPlanPath)}
+                  executeLabel={strings.composer.planExecute}
+                  keepEditingLabel={strings.composer.planKeepEditing}
+                  disabled={chat.busy}
+                  onExecute={() => executePlan(pendingPlanPath)}
+                  onKeepEditing={() => composerInputRef.current?.focus()}
+                />
+              </View>
             ) : null}
             <ChatInput
-              onSend={submitComposer}
+              ref={composerRef}
+              onSend={sendWithAttachments}
+              inputRef={composerInputRef}
               onPickImages={attachmentFlow.pick}
               pendingAttachments={attachmentFlow.pending}
               onRemovePending={attachmentFlow.remove}
+              onRetryPending={attachmentFlow.retry}
               onStop={stop}
+              stopping={chat.stopRequested}
               streaming={chat.streaming || chat.stopRequested}
               initialText={draftText ?? undefined}
-              restoreToken={restore?.token ?? 0}
-              restoreText={restore?.text ?? ''}
-              canSend={connection !== 'unauthorized'}
+              draftKey={composerDraftKey}
+              canSend={
+                !chat.busy &&
+                !runtime.blocked &&
+                (connection === 'open' ||
+                  connection === 'connecting' ||
+                  connection === 'reconnecting' ||
+                  connection === 'idle')
+              }
+              // Voice conversation needs the server to speak the replies too.
+              onVoiceMode={readAloud.available ? () => setVoiceMode(true) : undefined}
+              menuItems={composerOptions.items}
+              options={composerOptions.sheets}
             />
           </View>
         </KeyboardInsetView>
       </SafeAreaView>
+      <ActionSheet
+        visible={messageMenu !== null}
+        title={messageMenu ? replyPreview(messageMenu.text, 80) : ''}
+        items={messageMenu ? messageMenuItems(messageMenu) : []}
+        cancelLabel={strings.common.cancel}
+        dismissLabel={strings.a11y.closeSheet}
+        onClose={() => setMessageMenu(null)}
+        onDismissed={onMessageMenuDismissed}
+        testID="message-actions"
+      />
+      <ActionSheet
+        visible={shareMenuOpen}
+        title={strings.chat.shareConversation}
+        message={shareActive ? strings.chat.shareHintActive : strings.chat.shareHintNew}
+        items={shareMenuItems}
+        cancelLabel={strings.common.cancel}
+        dismissLabel={strings.a11y.closeSheet}
+        onClose={() => setShareMenuOpen(false)}
+        onDismissed={onMessageMenuDismissed}
+        testID="share-actions"
+      />
+      <SelectTextSheet
+        visible={selectSheet.open}
+        text={selectSheet.text}
+        onClose={() => setSelectSheet(sheet => ({ ...sheet, open: false }))}
+        onDismissed={() => setSelectSheet({ open: false, text: '' })}
+      />
       {viewerImage ? (
-        <ImageViewer key={viewerImage.uri} image={viewerImage} onClose={closeViewer} />
+        <ImageViewer image={viewerImage} onClose={() => setViewerImage(null)} />
       ) : null}
     </View>
   );
@@ -1756,6 +2626,45 @@ function useDelayedFlag(active: boolean, delayMs: number): boolean {
   return active && held;
 }
 
+/** Top of the transcript: "Show earlier" while older rows exist, a spinner while they load. */
+function OlderHistoryHeader({
+  state,
+  label,
+  loadingLabel,
+  onPress,
+}: {
+  state: 'none' | 'more' | 'loading';
+  label: string;
+  loadingLabel: string;
+  onPress: () => void;
+}) {
+  const { tokens } = useTheme();
+  if (state === 'none') {
+    return null;
+  }
+  return (
+    <View style={styles.olderHeader}>
+      {state === 'loading' ? (
+        <ActivityIndicator
+          size="small"
+          color={tokens.textTertiary}
+          accessibilityLabel={loadingLabel}
+          testID="chat-older-loading"
+        />
+      ) : (
+        <PressableScale
+          accessibilityRole="button"
+          testID="chat-show-earlier"
+          onPress={onPress}
+          style={styles.olderButton}
+        >
+          <Text style={[styles.olderLabel, { color: tokens.textSecondary }]}>{label}</Text>
+        </PressableScale>
+      )}
+    </View>
+  );
+}
+
 /** The user turn an answer replies to; null when the history starts mid-way. */
 function promptBefore(
   turns: ChatTurn[],
@@ -1771,20 +2680,23 @@ const UserTurnItem = memo(function UserTurnItem({
   text,
   attachments,
   agentId,
-  access,
-  onOpenImage,
-  withdrawLabel,
-  onWithdraw,
+  fileAccess,
+  textScale = 1,
+  speakerLabel,
+  onMenu,
+  menuHint,
+  onPressImage,
 }: {
   text: string;
   attachments?: TurnAttachment[];
   agentId: string;
-  access: FileAccess | null;
-  onOpenImage: (image: ViewerImage) => void;
-  withdrawLabel?: string;
-  onWithdraw?: () => void;
+  fileAccess: FileAccess | null;
+  textScale?: number;
+  speakerLabel?: string;
+  onMenu: (target: MessageMenuTarget) => void;
+  menuHint: string;
+  onPressImage: (image: BubbleImage) => void;
 }) {
-  const { tokens: t } = useTheme();
   const images: BubbleImage[] = [];
   const names: string[] = [];
   const files: ChatFile[] = [];
@@ -1796,7 +2708,7 @@ const UserTurnItem = memo(function UserTurnItem({
         images.push({ uri: local, label });
         continue;
       }
-      if (access) {
+      if (fileAccess) {
         const relative =
           attachment.url ??
           mediaPreviewPath(agentId, attachment.workspace_path, attachment.media_type);
@@ -1809,15 +2721,15 @@ const UserTurnItem = memo(function UserTurnItem({
           ...(attachment.media_type ? { mime: attachment.media_type } : {}),
         };
         images.push({
-          uri: serverUrl(access.baseUrl, path),
-          headers: access.headers,
+          uri: serverUrl(fileAccess.baseUrl, path),
+          headers: fileAccess.headers,
           label,
-          source: fileSourceFor(file, access),
+          source: fileSourceFor(file, fileAccess),
         });
         continue;
       }
     }
-    const file = access ? chatFileFromUserAttachment(agentId, attachment) : null;
+    const file = fileAccess ? chatFileFromUserAttachment(agentId, attachment) : null;
     if (file) {
       files.push(file);
     } else {
@@ -1832,32 +2744,26 @@ const UserTurnItem = memo(function UserTurnItem({
           text={text}
           images={images.length > 0 ? images : undefined}
           attachmentNames={names.length > 0 ? names : undefined}
-          onPressImage={onOpenImage}
+          textScale={textScale}
+          speakerLabel={speakerLabel}
+          onLongPress={text.trim() ? () => onMenu({ kind: 'user', text }) : undefined}
+          longPressHint={menuHint}
+          onPressImage={onPressImage}
         />
       ) : null}
-      {access && files.length > 0 ? (
+      {fileAccess && files.length > 0 ? (
         <View style={styles.userFiles}>
           {files.map(file => (
-            <FileCard key={file.key} file={file} access={access} />
+            <FileCard key={file.key} file={file} access={fileAccess} />
           ))}
         </View>
-      ) : null}
-      {onWithdraw && withdrawLabel ? (
-        <PressableScale
-          accessibilityRole="button"
-          accessibilityLabel={withdrawLabel}
-          testID="chat-steer-withdraw"
-          onPress={onWithdraw}
-          style={styles.withdraw}
-        >
-          <Text style={[styles.withdrawLabel, { color: t.accent }]}>{withdrawLabel}</Text>
-        </PressableScale>
       ) : null}
     </View>
   );
 });
 
 const AssistantTurnItem = memo(function AssistantTurnItem({
+  id,
   text,
   streaming,
   mdStyles,
@@ -1865,40 +2771,61 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
   onLinkPress,
   process,
   onProcessToggle,
+  citations,
+  onOpenCitation,
+  labelTool,
   onRegenerate,
+  speaker,
+  onMenu,
+  readAloud,
+  readAloudPhase,
   files,
   fileAccess,
   onOpenImage,
 }: {
+  id: string;
   text: string;
   streaming: boolean;
   mdStyles: Record<string, object>;
   mdRules: MdRules;
   onLinkPress: (url: string) => boolean;
-  /** How this answer was produced — shown above it, not after it. */
-  process?: { tools: number; thinking: number; steps: ProcessStep[] };
-  onProcessToggle?: (expanded: boolean) => void;
-  /** Re-asks the same prompt; only the newest answer offers it. */
-  onRegenerate?: () => void;
   /** Files the assistant sent with this answer. */
   files?: ChatFile[];
   fileAccess: FileAccess | null;
   onOpenImage: (image: ViewerImage) => void;
+  /** How this answer was produced — shown above it, not after it. */
+  process?: { tools: number; thinking: number; steps: ProcessStep[] };
+  onProcessToggle?: (expanded: boolean) => void;
+  /** Knowledge documents the answer drew on, shown as chips under it. */
+  citations?: KnowledgeCitation[];
+  onOpenCitation: (citation: KnowledgeCitation) => void;
+  labelTool?: (name: string) => string;
+  /** Re-asks the same prompt; only the newest answer offers it. */
+  onRegenerate?: () => void;
+  speaker: string;
+  /** Long press on a finished reply: Copy, Share and, where allowed, Regenerate and Branch. */
+  onMenu: (target: MessageMenuTarget) => void;
+  /** Starts or stops reading a reply aloud; absent when the server has no TTS. */
+  readAloud?: (id: string, markdown: string) => void;
+  /** This reply's read-aloud state; null when it is not the one being read. */
+  readAloudPhase: ReadAloudPhase | null;
 }) {
   const { tokens: t } = useTheme();
   const { t: strings } = useI18n();
   const [copied, setCopied] = useState(false);
+  // A citation marker the model echoed is machinery, not prose.
+  const visibleText = stripCitationMarkers(text, streaming);
 
   // Copy the source, not the rendering: pasting it back keeps the markdown.
   const copy = useCallback(() => {
-    void copyText(text).then(done => {
+    void copyText(visibleText).then(done => {
       if (!done) {
         return;
       }
       haptics.selection();
       setCopied(true);
     });
-  }, [text]);
+  }, [visibleText]);
 
   useEffect(() => {
     if (!copied) {
@@ -1908,22 +2835,55 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
     return () => clearTimeout(timer);
   }, [copied]);
 
-  const showActions = !streaming && text.trim().length > 0;
+  const showActions = !streaming && visibleText.trim().length > 0;
+  // A reply that is all code or links has nothing to say aloud.
+  const speakable = readAloud !== undefined && showActions && speakableText(visibleText).length > 0;
+  const readAloudLabel =
+    readAloudPhase === 'loading'
+      ? strings.readAloud.preparing
+      : readAloudPhase === 'playing'
+        ? strings.readAloud.stop
+        : strings.readAloud.play;
 
   return (
     <View style={styles.assistantBlock}>
+      <SpeakerLabel label={speaker} header />
       {process ? (
         <ProcessCard
           tools={process.tools}
           thinking={process.thinking}
           steps={process.steps}
           onToggle={onProcessToggle}
+          labelTool={labelTool}
         />
       ) : null}
+      {/* Not an accessibility element itself: links inside stay reachable, and
+          the row below carries the same actions for screen readers. */}
       {text || streaming ? (
-        <Markdown style={mdStyles} rules={mdRules} onLinkPress={onLinkPress} markdownit={mdParser}>
-          {streaming ? `${balanceStreamingMarkdown(text)} ▍` : text}
-        </Markdown>
+        <Pressable
+          {...PRESSABLE_PLATFORM_PROPS}
+          accessible={false}
+          disabled={!showActions}
+          // A tap still puts the keyboard away, as on the rest of the transcript.
+          onPress={dismissKeyboard}
+          onLongPress={() =>
+            onMenu({ kind: 'assistant', text: visibleText, turnId: id, onRegenerate })
+          }
+          delayLongPress={350}
+          testID="chat-reply-body"
+        >
+          <Markdown
+            style={mdStyles}
+            rules={mdRules}
+            onLinkPress={onLinkPress}
+            markdownit={mdParser}
+          >
+            {streaming ? `${balanceStreamingMarkdown(visibleText)} ▍` : visibleText}
+          </Markdown>
+        </Pressable>
+      ) : null}
+      {citations && citations.length > 0 ? (
+        <CitationChips citations={citations} onOpen={onOpenCitation} />
       ) : null}
       {files && files.length > 0 && fileAccess ? (
         <AssistantFiles files={files} access={fileAccess} onOpenImage={onOpenImage} />
@@ -1942,6 +2902,34 @@ const AssistantTurnItem = memo(function AssistantTurnItem({
               <Copy size={19} color={t.textTertiary} />
             )}
           </IconButton>
+          <IconButton
+            label={strings.chat.shareReply}
+            testID="reply-share"
+            size={36}
+            onPress={() => {
+              haptics.selection();
+              void shareText(text);
+            }}
+          >
+            <Share size={19} color={t.textTertiary} />
+          </IconButton>
+          {/* Before regenerate, which only the newest reply has, so it never moves. */}
+          {speakable ? (
+            <IconButton
+              label={readAloudLabel}
+              testID="reply-read-aloud"
+              size={36}
+              onPress={() => readAloud(id, visibleText)}
+            >
+              {readAloudPhase === 'loading' ? (
+                <ActivityIndicator size="small" color={t.textTertiary} />
+              ) : readAloudPhase === 'playing' ? (
+                <Square size={15} color={t.accent} fill={t.accent} />
+              ) : (
+                <Volume2 size={19} color={t.textTertiary} />
+              )}
+            </IconButton>
+          ) : null}
           {onRegenerate ? (
             <IconButton
               label={strings.chat.regenerate}
@@ -2000,11 +2988,12 @@ const HitlCard = memo(function HitlCard({
   questions,
   allowedDecisions,
   actions,
+  calls,
+  toolLabel,
+  sessionTools,
   approveLabel,
   rejectLabel,
   submitLabel,
-  multiSelectHint,
-  answerPlaceholder,
   onDecide,
   onCardLayout,
 }: {
@@ -2014,24 +3003,23 @@ const HitlCard = memo(function HitlCard({
   questions?: HitlCardQuestion[];
   allowedDecisions?: HitlDecisionType[];
   actions?: HitlActionSpec[];
+  /** Readable tool calls of the pause (localized name, key arguments). */
+  calls?: HitlCallView[];
+  toolLabel: (name: string) => string;
+  /** Tools a chat-wide choice would allow; null hides those choices. */
+  sessionTools: string[] | null;
   approveLabel: string;
   rejectLabel: string;
   submitLabel: string;
-  multiSelectHint: string;
-  answerPlaceholder: string;
   onDecide: (answer: HitlAnswer) => void;
   onCardLayout?: () => void;
 }) {
   const { tokens } = useTheme();
+  const { t: strings } = useI18n();
   const list = questions ?? [];
-  const [picks, setPicks] = useState<(string[] | null)[]>(() => list.map(() => null));
-  const [texts, setTexts] = useState<string[]>(() => list.map(() => ''));
-  const [customText, setCustomText] = useState('');
   const [choices, setChoices] = useState<Record<string, HitlChoice>>({});
 
   const showQuestionFlow = actionType === 'question' && list.length > 0;
-  const singleQuestion = list.length === 1;
-  const firstHasOptions = (list[0]?.options?.length ?? 0) > 0;
 
   // Every action request needs a decision of its own — the server checks
   // `len(decisions) == len(action_requests)`. Keep each action's original
@@ -2052,65 +3040,17 @@ const HitlCard = memo(function HitlCard({
   );
   const askRows = decisionRows.filter(({ action }) => action.name === ASK_USER_TOOL_NAME);
   const askOverridden = askRows.some(({ index }) => choices[String(index)] !== undefined);
-  const questionsRequired = !askOverridden;
-
-  // One single-select question with no sibling decision rows → tapping an option
-  // submits immediately; typing a custom answer reveals an inline send button.
-  const fastPath =
-    showQuestionFlow &&
-    singleQuestion &&
-    firstHasOptions &&
-    !list[0]?.multiSelect &&
-    decisionRows.length === 0;
 
   // A pause with one plain action request is decided in a single tap, as
-  // before. Several action requests need one choice each, then a send.
+  // before. Several action requests need one choice each, then a send; the
+  // question stepper has its own send.
   const immediateDecision = !showQuestionFlow && decisionRows.length === 1;
-  const needsSubmitButton =
-    (showQuestionFlow && !fastPath) || (!showQuestionFlow && decisionRows.length > 1);
-
-  const answers: string[] = [];
-  let questionsComplete = true;
-  list.forEach((question, index) => {
-    const hasOptions = (question.options?.length ?? 0) > 0;
-    if (hasOptions) {
-      const chosen = picks[index] ?? [];
-      const customTrimmed = singleQuestion ? customText.trim() : '';
-      if (question.multiSelect) {
-        const combined = customTrimmed.length > 0 ? [...chosen, customTrimmed] : chosen;
-        if (combined.length === 0) {
-          questionsComplete = false;
-          answers.push('');
-          return;
-        }
-        answers.push(combined.join(', '));
-        return;
-      }
-      if (customTrimmed.length > 0) {
-        answers.push(customTrimmed);
-        return;
-      }
-      if (chosen.length === 0) {
-        questionsComplete = false;
-        answers.push('');
-        return;
-      }
-      answers.push(chosen[0]);
-      return;
-    }
-    const text = (texts[index] ?? '').trim();
-    if (text.length === 0) {
-      questionsComplete = false;
-      answers.push('');
-      return;
-    }
-    answers.push(text);
-  });
+  const needsSubmitButton = !showQuestionFlow && decisionRows.length > 1;
 
   const rowsComplete = requiredDecisionRows.every(
     ({ index }) => choices[String(index)] !== undefined,
   );
-  const canSubmit = rowsComplete && (!questionsRequired || questionsComplete);
+  const canSubmit = rowsComplete;
 
   const clearAskChoices = () => {
     if (askRows.length === 0) {
@@ -2135,39 +3075,7 @@ const HitlCard = memo(function HitlCard({
       return;
     }
     haptics.impact('light');
-    onDecide({
-      message: !askOverridden && answers.length > 0 ? formatHitlAnswers(answers) : undefined,
-      choices,
-    });
-  };
-
-  const pickOption = (questionIndex: number, label: string, multi: boolean) => {
-    haptics.impact('light');
-    clearAskChoices();
-    if (multi) {
-      setPicks(prev => {
-        const next = [...prev];
-        const current = next[questionIndex] ?? [];
-        next[questionIndex] = current.includes(label)
-          ? current.filter(item => item !== label)
-          : [...current, label];
-        return next;
-      });
-      return;
-    }
-    if (singleQuestion) {
-      setCustomText('');
-    }
-    if (fastPath) {
-      // One question, one choice — the tap is the answer.
-      onDecide({ message: label, choices: {} });
-      return;
-    }
-    setPicks(prev => {
-      const next = [...prev];
-      next[questionIndex] = [label];
-      return next;
-    });
+    onDecide({ choices });
   };
 
   const setChoice = (index: number, isAskAction: boolean, choice: HitlChoice) => {
@@ -2192,6 +3100,23 @@ const HitlCard = memo(function HitlCard({
   const showApprove = !allowedDecisions || allowedDecisions.includes('approve');
   const showReject = !allowedDecisions || allowedDecisions.includes('reject');
   const plainApproval = !showQuestionFlow && decisionRows.length === 0;
+  // Every action is an approvable tool and the server keeps a chat policy:
+  // one set of four answers covers the whole pause, as on the dashboard.
+  const sessionChoices =
+    !showQuestionFlow &&
+    sessionTools !== null &&
+    sessionTools.length > 0 &&
+    indexedActions.length > 0;
+  const callFor = (index: number) => calls?.find(call => call.actionIndex === index);
+  const legacyCalls = (calls ?? []).filter(call => call.actionIndex === undefined);
+  const decideAll = (choice: HitlChoice, session?: HitlSessionChoice) => {
+    haptics.impact('light');
+    const all: Record<string, HitlChoice> = {};
+    for (const { index } of indexedActions) {
+      all[String(index)] = choice;
+    }
+    onDecide({ choices: all, session });
+  };
 
   return (
     <View
@@ -2207,171 +3132,42 @@ const HitlCard = memo(function HitlCard({
           {detail ? (
             <Text style={[styles.hitlDetail, { color: tokens.textSecondary }]}>{detail}</Text>
           ) : null}
+          {plainApproval
+            ? legacyCalls.map(call => (
+                <HitlCallSummary key={`call-${call.name}`} call={call} toolLabel={toolLabel} />
+              ))
+            : null}
         </>
       ) : null}
 
-      {showQuestionFlow ? (
-        <View style={styles.hitlQuestionSection}>
-          {list.map((question, questionIndex) => {
-            const hasOptions = (question.options?.length ?? 0) > 0;
-            const chosen = picks[questionIndex] ?? [];
-            return (
-              <View key={`q-${questionIndex}`} style={styles.hitlQuestionItem}>
-                {question.header ? (
-                  <Text
-                    style={[styles.hitlQuestionHeader, { color: tokens.textTertiary }]}
-                    numberOfLines={1}
-                  >
-                    {question.header}
-                  </Text>
-                ) : null}
-                <Text style={[styles.hitlQuestionText, { color: tokens.textPrimary }]}>
-                  {question.question}
-                </Text>
-                {question.multiSelect ? (
-                  <Text style={[styles.hitlQuestionHint, { color: tokens.textTertiary }]}>
-                    {multiSelectHint}
-                  </Text>
-                ) : null}
-                {hasOptions ? (
-                  <View style={styles.hitlOptionsList}>
-                    {question.options?.map((option, optionIndex) => {
-                      const active = chosen.includes(option.label);
-                      return (
-                        <PressableScale
-                          key={`opt-${questionIndex}-${optionIndex}`}
-                          accessibilityRole="button"
-                          accessibilityState={{ selected: active }}
-                          testID={`hitl-option-${questionIndex}-${optionIndex}`}
-                          scaleTo={0.98}
-                          onPress={() =>
-                            pickOption(questionIndex, option.label, !!question.multiSelect)
-                          }
-                          style={[
-                            styles.hitlOptionButton,
-                            {
-                              backgroundColor: active ? tokens.accent : tokens.overlaySubtle,
-                              borderColor: active ? tokens.accent : tokens.borderSubtle,
-                            },
-                          ]}
-                        >
-                          <View style={styles.hitlOptionRow}>
-                            <View style={styles.hitlOptionCopy}>
-                              <Text
-                                style={[
-                                  styles.hitlOptionLabel,
-                                  { color: active ? tokens.textInverse : tokens.textPrimary },
-                                ]}
-                              >
-                                {option.label}
-                              </Text>
-                              {option.description ? (
-                                <Text
-                                  style={[
-                                    styles.hitlOptionDesc,
-                                    { color: active ? tokens.textInverse : tokens.textSecondary },
-                                  ]}
-                                >
-                                  {option.description}
-                                </Text>
-                              ) : null}
-                            </View>
-                            {active ? <Check size={16} color={tokens.textInverse} /> : null}
-                          </View>
-                        </PressableScale>
-                      );
-                    })}
-                  </View>
-                ) : (
-                  <View
-                    style={[
-                      styles.hitlInputRow,
-                      {
-                        backgroundColor: tokens.overlaySubtle,
-                        borderColor: tokens.borderSubtle,
-                      },
-                    ]}
-                  >
-                    <TextInput
-                      style={[styles.hitlTextInput, { color: tokens.textPrimary }]}
-                      value={texts[questionIndex] ?? ''}
-                      onChangeText={value => {
-                        clearAskChoices();
-                        setTexts(prev => {
-                          const next = [...prev];
-                          next[questionIndex] = value.slice(0, HITL_MESSAGE_MAX);
-                          return next;
-                        });
-                      }}
-                      placeholder={answerPlaceholder}
-                      placeholderTextColor={tokens.textTertiary}
-                      selectionColor={tokens.accent}
-                      returnKeyType={singleQuestion && decisionRows.length === 0 ? 'send' : 'done'}
-                      maxLength={HITL_MESSAGE_MAX}
-                      onSubmitEditing={
-                        singleQuestion && decisionRows.length === 0 ? submit : undefined
-                      }
-                    />
-                  </View>
-                )}
-              </View>
+      {sessionChoices ? (
+        <>
+          {indexedActions.map(({ action, index }) => {
+            const call = callFor(index);
+            return call ? (
+              <HitlCallSummary key={`call-${index}`} call={call} toolLabel={toolLabel} />
+            ) : (
+              <Text
+                key={`call-${index}`}
+                style={[styles.hitlDecisionName, { color: tokens.textSecondary }]}
+              >
+                {toolLabel(action.name)}
+              </Text>
             );
           })}
-
-          {/* A single question with options also accepts a typed answer. */}
-          {singleQuestion && firstHasOptions ? (
-            <View
-              style={[
-                styles.hitlInputRow,
-                {
-                  backgroundColor: tokens.overlaySubtle,
-                  borderColor: tokens.borderSubtle,
-                },
-              ]}
-            >
-              <TextInput
-                style={[styles.hitlTextInput, { color: tokens.textPrimary }]}
-                value={customText}
-                onChangeText={value => {
-                  const clipped = value.slice(0, HITL_MESSAGE_MAX);
-                  clearAskChoices();
-                  setCustomText(clipped);
-                  if (!list[0]?.multiSelect && clipped.trim().length > 0) {
-                    setPicks(prev => {
-                      if (!prev[0]) {
-                        return prev;
-                      }
-                      const next = [...prev];
-                      next[0] = null;
-                      return next;
-                    });
-                  }
-                }}
-                placeholder={answerPlaceholder}
-                placeholderTextColor={tokens.textTertiary}
-                selectionColor={tokens.accent}
-                returnKeyType={decisionRows.length === 0 ? 'send' : 'done'}
-                maxLength={HITL_MESSAGE_MAX}
-                onSubmitEditing={decisionRows.length === 0 ? submit : undefined}
-              />
-              {fastPath && customText.trim().length > 0 && canSubmit ? (
-                <PressableScale
-                  accessibilityRole="button"
-                  accessibilityLabel={submitLabel}
-                  testID="hitl-custom-send"
-                  hitSlop={6}
-                  onPress={submit}
-                  style={[styles.hitlSendButton, { backgroundColor: tokens.accent }]}
-                >
-                  <ArrowUp size={16} color={tokens.textInverse} />
-                </PressableScale>
-              ) : null}
-            </View>
-          ) : null}
-        </View>
+          <HitlSessionChoices
+            toolCount={sessionTools.length}
+            showReject={indexedActions.every(({ action }) =>
+              action.allowedDecisions.includes('reject'),
+            )}
+            onApprove={() => decideAll('approve')}
+            onSession={choice => decideAll('approve', choice)}
+            onReject={() => decideAll('reject')}
+          />
+        </>
       ) : null}
 
-      {decisionRows.length > 0 ? (
+      {decisionRows.length > 0 && !sessionChoices ? (
         <View style={styles.hitlDecisionRows}>
           {decisionRows.map(({ action, index }) => {
             const selected = choices[String(index)];
@@ -2382,11 +3178,16 @@ const HitlCard = memo(function HitlCard({
               : `hitl-action-${action.name}`;
             const rejectSelected = !immediateDecision && selected === 'reject';
             const approveSelected = immediateDecision || selected === 'approve';
+            const call = isAskAction ? undefined : callFor(index);
             return (
               <View key={`action-${index}`} style={styles.hitlDecisionRow}>
-                <Text style={[styles.hitlDecisionName, { color: tokens.textSecondary }]}>
-                  {action.name}
-                </Text>
+                {call ? (
+                  <HitlCallSummary call={call} toolLabel={toolLabel} />
+                ) : (
+                  <Text style={[styles.hitlDecisionName, { color: tokens.textSecondary }]}>
+                    {toolLabel(action.name)}
+                  </Text>
+                )}
                 <View style={styles.hitlActions}>
                   {action.allowedDecisions.includes('reject') ? (
                     <PressableScale
@@ -2447,12 +3248,38 @@ const HitlCard = memo(function HitlCard({
         </View>
       ) : null}
 
-      {needsSubmitButton ? (
+      {showQuestionFlow ? (
+        <HitlQuestionStepper
+          questions={list}
+          submitReady={rowsComplete}
+          answersRequired={!askOverridden}
+          instantSubmit={decisionRows.length === 0}
+          onInteract={clearAskChoices}
+          onSubmit={message => onDecide({ message: message ?? undefined, choices })}
+          onDecideForMe={() =>
+            onDecide({
+              message: strings.chat.hitlYouDecideMessage,
+              display: strings.chat.hitlYouDecide,
+              choices,
+            })
+          }
+          onClose={() =>
+            onDecide({
+              message: strings.chat.hitlCloseMessage,
+              display: strings.chat.hitlClosedNote,
+              choices: {},
+            })
+          }
+        />
+      ) : null}
+
+      {needsSubmitButton && !sessionChoices ? (
         <PressableScale
           accessibilityRole="button"
           accessibilityState={{ disabled: !canSubmit }}
           testID="hitl-submit"
           disabled={!canSubmit}
+          dimWhenDisabled={false}
           onPress={submit}
           style={[
             styles.hitlSubmitButton,
@@ -2518,6 +3345,24 @@ function turnKey(turn: ChatTurn): string {
   return turn.id;
 }
 
+/** Messages carry a time; approval cards and error notices do not. */
+function turnTime(turn: ChatTurn): number | undefined {
+  return turn.kind === 'user' || turn.kind === 'assistant' ? turn.at : undefined;
+}
+
+/** A centred, quiet time caption above a message, as in Messages. */
+function TimeSeparator({ label }: { label: string }) {
+  const { tokens } = useTheme();
+  return (
+    <Text
+      testID="chat-time-separator"
+      style={[styles.timeSeparator, { color: tokens.textTertiary }]}
+    >
+      {label}
+    </Text>
+  );
+}
+
 function TurnSeparator() {
   return <View style={styles.turnSeparator} />;
 }
@@ -2555,8 +3400,21 @@ const styles = StyleSheet.create({
     paddingBottom: 24,
   },
   turnSeparator: { height: 20 },
+  timeSeparator: { ...typeScale.caption1, textAlign: 'center', marginBottom: 12 },
+  olderHeader: {
+    minHeight: layout.hitTarget,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+  },
+  olderButton: {
+    minHeight: layout.hitTarget,
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+  },
+  olderLabel: { ...typeScale.footnote, fontWeight: '600' },
   footer: { gap: 20, marginTop: 20 },
-  aiCaption: { ...typeScale.caption1, textAlign: 'center', paddingTop: 4 },
+  aiCaption: { ...typeScale.caption2, textAlign: 'center', paddingTop: 2 },
   assistantBlock: {
     alignSelf: 'stretch',
   },
@@ -2570,15 +3428,6 @@ const styles = StyleSheet.create({
     maxWidth: 320,
     gap: 8,
   },
-  withdraw: {
-    alignSelf: 'flex-end',
-    minHeight: layout.hitTarget,
-    justifyContent: 'center',
-    paddingHorizontal: 4,
-  },
-  withdrawLabel: {
-    ...typeScale.footnote,
-  },
   // The copy glyph sits on the message's leading edge, pulled left by half its
   // padding so the icon — not the 44pt target — lines up with the prose.
   replyActions: {
@@ -2589,6 +3438,7 @@ const styles = StyleSheet.create({
     marginLeft: -8,
   },
   inputWrap: { paddingHorizontal: layout.screenMargin },
+  planReady: { paddingBottom: 8 },
   errorCard: {
     alignSelf: 'stretch',
     gap: 10,
@@ -2597,7 +3447,8 @@ const styles = StyleSheet.create({
     ...continuousCorners,
     borderWidth: StyleSheet.hairlineWidth,
   },
-  errorText: { ...typeScale.subheadline },
+  errorText: { ...typeScale.subheadline, flex: 1 },
+  errorRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
   reconnectBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2630,55 +3481,6 @@ const styles = StyleSheet.create({
   },
   hitlSummary: { ...typeScale.reading },
   hitlDetail: { ...typeScale.footnote },
-  hitlQuestionSection: { gap: 14 },
-  hitlQuestionItem: { gap: 8 },
-  hitlQuestionHeader: { ...typeScale.caption1 },
-  hitlQuestionText: { ...typeScale.reading },
-  hitlQuestionHint: { ...typeScale.caption2 },
-  hitlOptionsList: { gap: 8 },
-  hitlOptionButton: {
-    minHeight: layout.hitTarget,
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    borderRadius: radius.input,
-    ...continuousCorners,
-    borderWidth: StyleSheet.hairlineWidth,
-    justifyContent: 'center',
-  },
-  hitlOptionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  hitlOptionCopy: {
-    flex: 1,
-  },
-  hitlOptionLabel: { ...typeScale.headline },
-  hitlOptionDesc: { ...typeScale.caption1, marginTop: 2 },
-  hitlInputRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    minHeight: layout.hitTarget,
-    borderRadius: radius.input,
-    ...continuousCorners,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingLeft: 12,
-    paddingRight: 6,
-  },
-  hitlTextInput: {
-    flex: 1,
-    minHeight: layout.hitTarget,
-    ...typeScale.body,
-    paddingVertical: 0,
-  },
-  hitlSendButton: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    ...continuousCorners,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   hitlSubmitButton: {
     alignSelf: 'flex-end',
     minHeight: layout.hitTarget,

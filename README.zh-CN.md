@@ -37,8 +37,8 @@ _预览图为设计稿帧；UI 完成最终打磨后替换为真机截图。_
 
 ## 🧭 路线图
 
-- ✅ 已交付：流式对话、专家名册、会话历史、cron 自动化、双语界面、主题系统
-- 🔨 进行中：消息操作（复制 / 重新生成）、知识库浏览、Release 构建
+- ✅ 已交付：流式对话、专家名册、会话历史、cron 自动化、消息操作（复制 / 选择文本 / 分享 / 重新生成 / 编辑后重发 / 从回复分叉）、只读对话分享链接、双语界面、主题系统
+- 🔨 进行中：知识库浏览、Release 构建
 - 🔜 计划中：推送通知（主动关怀）、专家市场安装、基于 [expo-harmony](https://github.com/renbaoshuo/expo-harmony) 在同一份 JS 代码上支持 HarmonyOS
 
 ## 🚀 快速开始
@@ -65,7 +65,7 @@ pnpm run ios        # 或：pnpm run android —— 首次运行会编译原生�
 | 动效     | Reanimated 4 + worklets、Gesture Handler                                                  |
 | 原生能力 | expo-glass-effect（iOS 26 液态玻璃）、expo-blur 回退、expo-secure-store                   |
 | 后端契约 | REST + WebSocket，见 [`docs/api-contract.md`](docs/api-contract.md)（服务端 Octop 1.0.x） |
-| 测试     | Jest + jest-expo、Maestro E2E                                                             |
+| 测试     | Vitest、Maestro E2E                                                                       |
 | 质量门禁 | ESLint（严格、类型感知）、Prettier、commitlint + Conventional Commits                     |
 
 ## 🧪 测试

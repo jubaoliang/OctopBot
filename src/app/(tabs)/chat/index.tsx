@@ -6,15 +6,19 @@ import { ChevronDown } from 'lucide-react-native';
 
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { useTabBarFootprint } from '@/platform/tab-bar';
+import { AgentRuntimeBanner } from '@/components/AgentRuntimeBanner';
 import { BottomSheet } from '@/components/BottomSheet';
 import { ChatInput } from '@/components/ChatInput';
 import { SuggestionPill } from '@/components/ChatPieces';
 import { AgentAvatar } from '@/components/AgentAvatar';
 import { ListGroup, ListRow } from '@/components/List';
+import { LoadErrorState, RefreshNotice, SkeletonList } from '@/components/ListStates';
 import { PressableScale } from '@/components/PressableScale';
 import { RiseIn } from '@/components/RiseIn';
 import type { AgentSummary, TurnAttachment } from '@/core/api/types';
 import { AgentsApi } from '@/core/api/agents';
+import { classifyLoadError, type LoadErrorKind } from '@/core/api/load-error';
+import { homeDraftKey } from '@/core/drafts';
 import { ThreadsApi } from '@/core/api/threads';
 import { groupExpertsByConnection } from '@/core/bridge/roster';
 import { pickPreferredThread } from '@/core/chat/preferred-thread';
@@ -29,12 +33,22 @@ import {
   wantsBlankChat,
 } from '@/features/chat-entry';
 import { putChatHandoff } from '@/features/chat-handoff';
+import { composerDrafts } from '@/features/composer-drafts';
+import { useComposerOptions } from '@/features/useComposerOptions';
+import { CALL_ON_OPEN_PARAM } from '@/features/useVoiceCall';
+import { voiceCallAudioSupported } from '@/platform/voice-call-audio';
 import { readLastAgentId, writeLastAgentId } from '@/features/last-agent-store';
+import { useAgentRuntime } from '@/features/useAgentRuntime';
 import { useImageAttachments } from '@/features/useImageAttachments';
+import { useComposerContext } from '@/features/useComposerContext';
+import { useConversationMode } from '@/features/useConversationMode';
+import { useKnowledgeChoice } from '@/features/useKnowledgeChoice';
+import { useModelChoice } from '@/features/useModelChoice';
 import { useI18n } from '@/i18n/I18nProvider';
+import { remoteExpertTag } from '@/utils/remote-expert';
 import { haptics } from '@/platform/haptics';
 import { KeyboardInsetView } from '@/platform/keyboard';
-import { continuousCorners, layout, typeScale, useTokens } from '@/theme';
+import { continuousCorners, layout, typeScale, useReadableGutters, useTokens } from '@/theme';
 import {
   resolveLocalized,
   resolveQuickPrompts,
@@ -53,11 +67,15 @@ export default function ChatHomeScreen() {
   const tokens = useTokens();
   const { t: strings, locale } = useI18n();
   const { openDrawer } = useAppShell();
-  const { httpClient, user, ready } = useAuth();
+  const { httpClient, user, ready, baseUrl } = useAuth();
   const router = useRouter();
   const tabBarFootprint = useTabBarFootprint();
+  const gutters = useReadableGutters();
 
   const [agents, setAgents] = useState<AgentSummary[]>([]);
+  const [rosterLoaded, setRosterLoaded] = useState(false);
+  const [rosterError, setRosterError] = useState<LoadErrorKind | null>(null);
+  const [rosterAttempt, setRosterAttempt] = useState(0);
   const [selected, setSelected] = useState<AgentSummary | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [prompts, setPrompts] = useState<QuickPromptChoice[]>([]);
@@ -66,9 +84,27 @@ export default function ChatHomeScreen() {
   // Uploads target the selected expert's workspace; switching experts drops chips.
   const attachmentFlow = useImageAttachments(selected?.agent_id ?? 'main');
   const clearAttachments = attachmentFlow.clear;
+  // A stopped or failed pick says so above the composer instead of letting
+  // the first message fail in the thread.
+  const runtime = useAgentRuntime(selected?.agent_id ?? null, selected);
   // Bumped by "new conversation": this screen already is a blank chat, so it
   // resets and replays its entrance in place instead of pushing an empty page.
   const [freshKey, setFreshKey] = useState(0);
+  // The blank-chat composer keeps its unsent text across restarts; starting a
+  // new conversation discards it along with the staged chips.
+  const draftKey = baseUrl && user ? homeDraftKey(baseUrl, user.id) : undefined;
+  const discardDraft = useCallback(() => {
+    if (draftKey) {
+      composerDrafts.clear(draftKey);
+    }
+  }, [draftKey]);
+  // Picked before the first send; carried into the new conversation.
+  const composerContext = useComposerContext({
+    agentId: selected?.agent_id ?? null,
+    agent: selected,
+  });
+  const modelChoice = useModelChoice(composerContext, { resetKey: freshKey });
+  const conversationMode = useConversationMode(composerContext, { resetKey: freshKey });
   // Hide the welcome until we know there is no conversation to resume, so
   // launch does not flash a new chat and then jump.
   const [holdForResume, setHoldForResume] = useState(true);
@@ -76,6 +112,12 @@ export default function ChatHomeScreen() {
   // Expert whose empty list we already accepted, so returning to this tab
   // does not blank the screen and ask the server again.
   const settledBlankAgent = useRef<string | null>(null);
+  const knowledgeChoice = useKnowledgeChoice(composerContext, { resetKey: freshKey });
+  const composerOptions = useComposerOptions({
+    model: modelChoice,
+    mode: conversationMode,
+    knowledge: knowledgeChoice,
+  });
 
   useFocusEffect(
     useCallback(() => {
@@ -92,6 +134,7 @@ export default function ChatHomeScreen() {
           );
         }
         clearAttachments();
+        discardDraft();
         setFreshKey(key => key + 1);
         return;
       }
@@ -173,7 +216,7 @@ export default function ChatHomeScreen() {
       return () => {
         cancelled = true;
       };
-    }, [clearAttachments, ready, user, httpClient, router]),
+    }, [clearAttachments, discardDraft, ready, user, httpClient, router]),
   );
 
   // Load roster, restore the last-used expert (falls back to `main`).
@@ -194,22 +237,24 @@ export default function ChatHomeScreen() {
           agents.find(a => a.agent_id === 'main') ??
           agents[0] ??
           null;
+        // An empty roster is loaded too: the sheet shows "no experts" instead
+        // of skeletons that never resolve.
+        setRosterLoaded(true);
+        setRosterError(null);
+        setAgents(agents);
         if (pick) {
-          // Both setStates run after awaits inside the loader — the rule
-          // cannot see past the IIFE, so disable per-call.
-
-          setAgents(agents);
-
           setSelected(prev => prev ?? pick);
         }
-      } catch {
-        // Roster stays empty; picker shows the error-free empty state.
+      } catch (error) {
+        if (!cancelled) {
+          setRosterError(classifyLoadError(error));
+        }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [ready, user, httpClient]);
+  }, [ready, user, httpClient, rosterAttempt]);
 
   const grouped = useMemo(
     () => groupExpertsByConnection(agents, strings.experts.localGroup),
@@ -251,6 +296,13 @@ export default function ChatHomeScreen() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected?.agent_id, locale, httpClient]);
+
+  const retryRoster = () => {
+    setRosterError(null);
+    setRosterAttempt(attempt => attempt + 1);
+  };
+
+  const selectedTag = selected ? remoteExpertTag(selected, strings.experts.remoteTag) : undefined;
 
   const pickAgent = useCallback(
     (agent: AgentSummary) => {
@@ -319,15 +371,27 @@ export default function ChatHomeScreen() {
     attachments?: TurnAttachment[],
     mode: 'send' | 'draft' = 'send',
     handedOffIds?: string[],
-  ) => {
+  ): boolean => {
+    // No expert yet (still loading, failed, or none on the server): keep the
+    // draft and let the picker say why.
     if (!selected) {
-      return;
+      setPickerOpen(true);
+      return false;
     }
-    // Attachments hand off in memory — never through route params.
+    // Attachments and composer settings hand off in memory — never through
+    // route params.
     const hasAttachments = attachments !== undefined && attachments.length > 0;
+    const composer =
+      modelChoice.choice || conversationMode.mode || knowledgeChoice.selected
+        ? {
+            ...(modelChoice.choice ? { model: modelChoice.choice } : {}),
+            ...(conversationMode.mode ? { conversationMode: conversationMode.mode } : {}),
+            ...(knowledgeChoice.selected ? { knowledgeBaseIds: knowledgeChoice.selected } : {}),
+          }
+        : undefined;
     const handoff =
-      hasAttachments || mode === 'draft'
-        ? putChatHandoff(promptText, attachments ?? [], mode)
+      hasAttachments || mode === 'draft' || composer
+        ? putChatHandoff(promptText, attachments ?? [], mode, composer)
         : null;
     handedOffIds?.forEach(id => attachmentFlow.remove(id));
     router.push({
@@ -343,6 +407,27 @@ export default function ChatHomeScreen() {
         ...(handoff ? { handoff } : { prompt: promptText }),
       },
     });
+    return true;
+  };
+
+  // The phone in the header: a new conversation with the chosen expert that
+  // dials as soon as it opens (the call's tasks land in that conversation).
+  const startCall = () => {
+    if (!selected) {
+      setPickerOpen(true);
+      return;
+    }
+    haptics.impact('light');
+    router.push({
+      pathname: '/chat/[threadId]',
+      params: {
+        threadId: 'new',
+        agent: selected.agent_id,
+        title: selected.name,
+        [CHAT_ENTER_PARAM]: CHAT_ENTER_INSTANT,
+        [CALL_ON_OPEN_PARAM]: '1',
+      },
+    });
   };
 
   // "New conversation" on the blank chat home: reset in place and let the
@@ -354,6 +439,7 @@ export default function ChatHomeScreen() {
     settledBlankAgent.current = selected?.agent_id ?? settledBlankAgent.current;
     setHoldForResume(false);
     attachmentFlow.clear();
+    discardDraft();
     setFreshKey(key => key + 1);
   };
 
@@ -366,7 +452,13 @@ export default function ChatHomeScreen() {
           gap={layout.keyboardGap}
           style={styles.fill}
         >
-          <ScreenHeader brand onMenu={openDrawer} onCompose={startFresh} />
+          <ScreenHeader
+            brand
+            onMenu={openDrawer}
+            onCall={voiceCallAudioSupported ? startCall : undefined}
+            callLabel={strings.call.start}
+            onCompose={startFresh}
+          />
           {holdForResume ? <View style={styles.fill} /> : null}
           {/* Scrolls only when the keyboard leaves less room than the
               content needs; at rest the spacers center it as designed. */}
@@ -375,7 +467,7 @@ export default function ChatHomeScreen() {
               <ScrollView
                 contentInsetAdjustmentBehavior="automatic"
                 style={styles.fill}
-                contentContainerStyle={styles.body}
+                contentContainerStyle={[styles.body, gutters]}
                 keyboardShouldPersistTaps="handled"
                 keyboardDismissMode="on-drag"
                 showsVerticalScrollIndicator={false}
@@ -406,11 +498,9 @@ export default function ChatHomeScreen() {
                 home screen behind it. */}
                 <PressableScale
                   accessibilityRole="button"
-                  accessibilityLabel={
-                    selected
-                      ? `${strings.a11y.selectExpert}, ${selected.name}`
-                      : strings.a11y.selectExpert
-                  }
+                  accessibilityLabel={[strings.a11y.selectExpert, selected?.name, selectedTag]
+                    .filter(Boolean)
+                    .join(', ')}
                   testID="select-expert"
                   style={[
                     styles.selector,
@@ -435,6 +525,15 @@ export default function ChatHomeScreen() {
                       >
                         {selected.name}
                       </Text>
+                      {selectedTag ? (
+                        <Text
+                          style={[styles.selectorTag, { color: tokens.textTertiary }]}
+                          numberOfLines={1}
+                          ellipsizeMode="tail"
+                        >
+                          {selectedTag}
+                        </Text>
+                      ) : null}
                     </>
                   ) : (
                     <Text
@@ -472,10 +571,21 @@ export default function ChatHomeScreen() {
             </RiseIn>
           )}
           {holdForResume ? null : (
-            <View style={styles.inputWrap}>
+            <View style={[styles.inputWrap, gutters]}>
+              {selected ? (
+                <AgentRuntimeBanner
+                  agentName={selected.name}
+                  phase={runtime.phase}
+                  lastError={runtime.lastError}
+                  canManage={runtime.canManage}
+                  actionError={runtime.actionError}
+                  onStart={() => void runtime.start()}
+                />
+              ) : null}
               <ChatInput
                 // A new conversation starts with an empty composer.
                 key={freshKey}
+                draftKey={draftKey}
                 onSend={(text, attachments) =>
                   startChat(
                     text,
@@ -484,9 +594,13 @@ export default function ChatHomeScreen() {
                     attachmentFlow.pending.filter(p => p.status === 'ready').map(p => p.id),
                   )
                 }
+                canSend={selected !== null && !runtime.blocked}
                 onPickImages={selected ? attachmentFlow.pick : undefined}
                 pendingAttachments={attachmentFlow.pending}
                 onRemovePending={attachmentFlow.remove}
+                onRetryPending={attachmentFlow.retry}
+                menuItems={composerOptions.items}
+                options={composerOptions.sheets}
               />
             </View>
           )}
@@ -502,11 +616,21 @@ export default function ChatHomeScreen() {
           testID="expert-sheet"
         >
           <View style={styles.sheetBody}>
-            {agents.length > 0 ? (
+            {rosterError !== null && agents.length === 0 ? (
+              <LoadErrorState
+                title={strings.experts.errorTitle}
+                error={rosterError}
+                onRetry={retryRoster}
+                retryTestID="expert-sheet-error"
+              />
+            ) : !rosterLoaded && agents.length === 0 ? (
+              <SkeletonList rows={4} />
+            ) : agents.length > 0 ? (
               grouped.map(group => (
                 <ListGroup key={group.key} header={showGroupHeaders ? group.label : undefined}>
                   {group.agents.map((agent, index) => (
                     <ListRow
+                      tag={remoteExpertTag(agent, strings.experts.remoteTag)}
                       key={agent.agent_id}
                       title={agent.name}
                       subtitle={agent.description ?? undefined}
@@ -533,6 +657,10 @@ export default function ChatHomeScreen() {
                 {strings.chatHome.noExperts}
               </Text>
             )}
+
+            {rosterError !== null && agents.length > 0 ? (
+              <RefreshNotice onRetry={retryRoster} testID="expert-sheet-refresh-failed" />
+            ) : null}
           </View>
         </BottomSheet>
       </SafeAreaView>
@@ -599,6 +727,10 @@ const styles = StyleSheet.create({
     ...typeScale.callout,
     fontWeight: '500',
     maxWidth: 260,
+  },
+  selectorTag: {
+    ...typeScale.caption1,
+    flexShrink: 1,
   },
   sheetBody: {
     paddingHorizontal: layout.screenMargin,

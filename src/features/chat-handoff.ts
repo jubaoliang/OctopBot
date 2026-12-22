@@ -1,4 +1,12 @@
-import type { TurnAttachment } from '@/core/api/types';
+import type { ConversationMode, TurnAttachment } from '@/core/api/types';
+import type { ModelChoice } from '@/core/composer/model-choice';
+
+/** Composer settings picked on the chat home for the new conversation. */
+export interface ComposerHandoff {
+  model?: ModelChoice;
+  conversationMode?: ConversationMode;
+  knowledgeBaseIds?: string[];
+}
 
 /** First message composed on the chat home, carried into the thread screen. */
 export interface ChatHandoff {
@@ -11,6 +19,7 @@ export interface ChatHandoff {
    * prompt templates the user completes before sending.
    */
   mode: 'send' | 'draft';
+  composer?: ComposerHandoff;
 }
 
 // Single in-memory slot. Attachments never travel through route params, so a
@@ -23,10 +32,11 @@ export function putChatHandoff(
   text: string,
   attachments: TurnAttachment[],
   mode: 'send' | 'draft' = 'send',
+  composer?: ComposerHandoff,
 ): string {
   counter += 1;
   const id = `h${counter}`;
-  slot = { id, text, attachments, mode };
+  slot = { id, text, attachments, mode, ...(composer ? { composer } : {}) };
   return id;
 }
 

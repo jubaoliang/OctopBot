@@ -7,8 +7,4 @@
  * targets draw `components/ActionSheet`, which keeps the same anatomy — the
  * choice card, Cancel in its own card below, destructive options first.
  */
-export {
-  ActionSheet,
-  type ActionSheetItem,
-  type ActionSheetProps,
-} from '@/components/ActionSheet';
+export { ActionSheet, type ActionSheetItem, type ActionSheetProps } from '@/components/ActionSheet';

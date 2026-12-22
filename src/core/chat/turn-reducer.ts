@@ -5,6 +5,7 @@
 
 import type { HitlRequest, ServerFrame, TurnAttachment } from '../api/types';
 import { mergeChatFiles, type ChatFile } from './chat-files';
+import { hitlCallViews, isMachineHitlDescription, type HitlCallView } from './hitl-view';
 import {
   applyProcessFrame,
   emptyProcessCounts,
@@ -14,11 +15,19 @@ import {
 import {
   appendReasoning,
   appendToolCall,
+  applyToolResult,
+  settleRunningTools,
   type ProcessStep,
   type TurnProcess,
 } from './process-steps';
+import { toolResultsFromFrame } from './tool-results';
+import {
+  citationsFromToolResultFrame,
+  mergeCitations,
+  type KnowledgeCitation,
+} from './knowledge-citations';
 
-export type { TurnProcess };
+export type { KnowledgeCitation, TurnProcess, HitlCallView };
 
 /** Decisions the resume endpoint accepts (`_DECISION_TYPES` on the server). */
 export type HitlDecisionType = 'approve' | 'reject' | 'respond' | 'edit';
@@ -57,6 +66,8 @@ export type ChatTurn =
       attachments?: TurnAttachment[];
       /** Committed into the running turn; withdrawable until the server drains it. */
       steerPending?: boolean;
+      /** Unix ms when the turn was recorded (time separators). */
+      at?: number;
     }
   | {
       kind: 'assistant';
@@ -65,6 +76,14 @@ export type ChatTurn =
       process?: TurnProcess;
       /** Files the assistant sent with this answer, drawn under the text. */
       files?: ChatFile[];
+      /** Unix ms when the turn was recorded (time separators). */
+      at?: number;
+      /** Server message id; only history rows carry one. */
+      messageId?: string;
+      /** A history row that also called tools: a step of its turn, not the answer. */
+      intermediate?: boolean;
+      /** Knowledge documents the answer's searches drew on. */
+      citations?: KnowledgeCitation[];
     }
   | {
       kind: 'error';
@@ -83,6 +102,8 @@ export type ChatTurn =
       questions?: HitlCardQuestion[];
       allowedDecisions?: HitlDecisionType[];
       actions?: HitlActionSpec[];
+      /** Tool calls of the pause, readable form (see `hitl-view`). */
+      calls?: HitlCallView[];
       process?: TurnProcess;
     };
 
@@ -97,6 +118,8 @@ export interface HitlPending {
   allowedDecisions?: HitlDecisionType[];
   /** One entry per action request — one decision each is sent on resume. */
   actions?: HitlActionSpec[];
+  /** Tool calls of the pause, readable form (see `hitl-view`). */
+  calls?: HitlCallView[];
   process?: TurnProcess;
 }
 
@@ -111,6 +134,8 @@ export interface ChatTurnState {
   process: ProcessCountState;
   /** Reasoning / tool trace of the turn on screen, for the expandable card. */
   trace: ProcessStep[];
+  /** Knowledge citations collected from the current turn's tool results. */
+  citations: KnowledgeCitation[];
   stopRequested: boolean;
   /** Monotonic id seed for local turn keys. */
   idSeq: number;
@@ -118,6 +143,13 @@ export interface ChatTurnState {
   optimisticUserId?: string | null;
   /** Id of the error turn added by a recoverable `hitlFailed`, cleared on retry. */
   hitlErrorId?: string | null;
+  /**
+   * A reply that was already running when history loaded. The server stores a
+   * turn's rows only once it finishes, so history lacks its prompt: live
+   * frames stream into the empty placeholder `turnId` instead of the previous
+   * answer, and `ended` asks the screen to read the newest history page again.
+   */
+  resumed?: { turnId: string; ended: boolean } | null;
 }
 
 export type ChatTurnAction =
@@ -127,15 +159,26 @@ export type ChatTurnAction =
       type: 'historyLoaded';
       threadId: string;
       turns: ChatTurn[];
+      /** The open pause the history reported; its card is appended to the transcript. */
       hitl?: HitlPending | null;
       process?: ProcessCountState;
       /** Precomputed trace from the replayed messages; derived when omitted. */
       trace?: ProcessStep[];
+      /** The server is still streaming a turn: show it as replying until a terminal frame. */
+      turnActive?: boolean;
+    }
+  | {
+      /** The transcript rebuilt from every history row read, after an older page. */
+      type: 'olderHistoryLoaded';
+      threadId: string;
+      turns: ChatTurn[];
     }
   | {
       type: 'userSend';
       text: string;
       attachments?: TurnAttachment[];
+      /** Epoch ms stamped on the new turn (the reducer stays clock-free). */
+      at?: number;
     }
   | {
       /** A steer into the running turn. Does not reset the answer in progress. */
@@ -162,11 +205,14 @@ export type ChatTurnAction =
   | { type: 'clearRetry'; retryText: string }
   | { type: 'stopRequested' }
   | { type: 'stopTimedOut'; message: string }
-  | { type: 'flushTokens'; delta: string }
+  | { type: 'flushTokens'; delta: string; at?: number }
   | {
       type: 'frame';
       frame: ServerFrame;
       defaults: { hitlTitle: string; sendFailed: string; hitlQuestionTitle?: string };
+      at?: number;
+      /** Client time the frame arrived (ms) — times tool calls. */
+      receivedAt?: number;
     }
   | {
       /** A file from a live `attachment` frame, already parsed by the screen. */
@@ -174,7 +220,7 @@ export type ChatTurnAction =
       file: ChatFile;
       threadId?: string;
     }
-  | { type: 'hitlDecide'; userMessage?: string }
+  | { type: 'hitlDecide'; userMessage?: string; at?: number }
   | { type: 'hitlFailed'; message: string; restore?: HitlPending | null }
   | {
       type: 'deviceToolCall';
@@ -194,10 +240,12 @@ export function initialChatTurnState(): ChatTurnState {
     hitl: null,
     process: emptyProcessCounts(),
     trace: [],
+    citations: [],
     stopRequested: false,
     idSeq: 0,
     optimisticUserId: null,
     hitlErrorId: null,
+    resumed: null,
   };
 }
 
@@ -287,33 +335,71 @@ function attachProcessToLastAssistant(
   return copy;
 }
 
+/**
+ * Add the current turn's citations to the answer on screen, if the last row
+ * is one. A new answer row picks them up from state when it is created.
+ */
+function attachCitationsToLastAssistant(
+  turns: ChatTurn[],
+  incoming: KnowledgeCitation[],
+): ChatTurn[] {
+  const last = turns[turns.length - 1];
+  if (last?.kind !== 'assistant') {
+    return turns;
+  }
+  const citations = mergeCitations(last.citations ?? [], incoming);
+  if (citations === last.citations) {
+    return turns;
+  }
+  const copy = turns.slice();
+  copy[copy.length - 1] = { ...last, citations };
+  return copy;
+}
+
 function appendAssistant(
   turns: ChatTurn[],
   idSeq: number,
   delta: string,
   process?: TurnProcess,
+  at?: number,
+  citations?: KnowledgeCitation[],
 ): {
   turns: ChatTurn[];
   idSeq: number;
 } {
-  if (turns.length === 0 || turns[turns.length - 1].kind !== 'assistant') {
+  const last = turns[turns.length - 1];
+  if (last?.kind !== 'assistant') {
     const next = nextId({ idSeq } as ChatTurnState, 'a');
-    return {
-      turns: [...turns, { kind: 'assistant', id: next.id, text: delta, process }],
-      idSeq: next.idSeq,
+    const turn: ChatTurn = {
+      kind: 'assistant',
+      id: next.id,
+      text: delta,
+      process,
+      at,
+      ...(citations && citations.length > 0 ? { citations } : {}),
     };
+    return { turns: [...turns, turn], idSeq: next.idSeq };
   }
   const copy = turns.slice();
-  const last = copy[copy.length - 1];
-  if (last.kind !== 'assistant') {
-    const next = nextId({ idSeq } as ChatTurnState, 'a');
-    return {
-      turns: [...turns, { kind: 'assistant', id: next.id, text: delta, process }],
-      idSeq: next.idSeq,
-    };
-  }
   copy[copy.length - 1] = { ...last, text: last.text + delta, process: process ?? last.process };
   return { turns: copy, idSeq };
+}
+
+/**
+ * The turn is over: calls still marked running will get no result. Done
+ * before anything is appended, so the answer that owns the trace is still
+ * the last row.
+ */
+function settleTrace(state: ChatTurnState): ChatTurnState {
+  const trace = settleRunningTools(state.trace);
+  if (trace === state.trace) {
+    return state;
+  }
+  return {
+    ...state,
+    trace,
+    turns: attachProcessToLastAssistant(state.turns, buildTurnProcess(trace, state.process)),
+  };
 }
 
 function clearBusy(state: ChatTurnState): ChatTurnState {
@@ -326,38 +412,21 @@ function clearBusy(state: ChatTurnState): ChatTurnState {
   };
 }
 
-function hitlSummary(
-  request: { pending_id: string; [key: string]: unknown },
-  fallback: string,
-): { summary: string; detail?: string } {
-  let summary = fallback;
-  if (typeof request.message === 'string' && request.message.trim()) {
-    summary = request.message;
-  } else if (typeof request.description === 'string' && request.description.trim()) {
-    summary = request.description;
-  }
-  const detailParts: string[] = [];
-  if (typeof request.tool === 'string' && request.tool.trim()) {
-    detailParts.push(request.tool);
-  } else if (typeof request.name === 'string' && request.name.trim()) {
-    detailParts.push(request.name);
-  }
-  if (typeof request.action === 'string' && request.action.trim()) {
-    detailParts.push(request.action);
-  }
-  const args = request.arguments ?? request.args;
-  if (args !== undefined) {
-    try {
-      const rendered = typeof args === 'string' ? args : JSON.stringify(args, null, 2);
-      if (rendered && rendered !== '{}' && rendered !== 'null') {
-        detailParts.push(rendered);
-      }
-    } catch {
-      // ignore non-serializable payloads
+/** The resumed reply finished: its rows are in history now. */
+function endResumed(state: ChatTurnState): ChatTurnState {
+  return state.resumed && !state.resumed.ended
+    ? { ...state, resumed: { ...state.resumed, ended: true } }
+    : state;
+}
+
+/** Card headline: the pause's own prose when it has some, else the title. */
+function hitlSummary(request: HitlRequest, fallback: string): string {
+  for (const candidate of [request.message, request.description]) {
+    if (typeof candidate === 'string' && candidate.trim() && !isMachineHitlDescription(candidate)) {
+      return candidate.trim();
     }
   }
-  const detail = detailParts.length > 0 ? detailParts.join('\n') : undefined;
-  return { summary, detail };
+  return fallback;
 }
 
 const ASK_USER_TOOL_NAME = 'ask_user_question';
@@ -444,11 +513,11 @@ export function parseHitlRequest(
   questionFallbackTitle: string = fallbackTitle,
 ): {
   summary: string;
-  detail?: string;
   actionType: 'question' | 'approval';
   questions?: HitlCardQuestion[];
   allowedDecisions: HitlDecisionType[];
   actions: HitlActionSpec[];
+  calls: HitlCallView[];
 } {
   const actionRequests = Array.isArray(request.action_requests) ? request.action_requests : [];
   const reviewConfigs = Array.isArray(request.review_configs) ? request.review_configs : [];
@@ -474,6 +543,7 @@ export function parseHitlRequest(
       name === ASK_USER_TOOL_NAME ? ['respond'] : ['approve', 'reject'];
     return { name, allowedDecisions: allowed.length > 0 ? allowed : fallback };
   });
+  const calls = hitlCallViews(request);
 
   // Questions may ride on any number of ask actions — merge them in order.
   const questions: HitlCardQuestion[] = [];
@@ -498,6 +568,7 @@ export function parseHitlRequest(
       questions,
       allowedDecisions,
       actions,
+      calls,
     };
   }
 
@@ -509,12 +580,12 @@ export function parseHitlRequest(
       action.allowedDecisions = ['approve', 'reject'];
     }
   }
-  const { summary, detail } = hitlSummary(request, fallbackTitle);
+  const summary = hitlSummary(request, fallbackTitle);
   const allowedDecisions =
     actions.length > 0
       ? actions[0].allowedDecisions
       : (['approve', 'reject'] as HitlDecisionType[]);
-  return { summary, detail, actionType: 'approval', allowedDecisions, actions };
+  return { summary, actionType: 'approval', allowedDecisions, actions, calls };
 }
 
 function turnDedupeKey(turn: ChatTurn): string {
@@ -613,28 +684,93 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
       }
       return { ...state, threadId: action.threadId };
 
+    case 'olderHistoryLoaded': {
+      // The screen rebuilds the transcript from every history row read; keep
+      // live-only turns that are not already represented in that rebuild.
+      if (state.threadId !== action.threadId) {
+        return state;
+      }
+      return {
+        ...state,
+        turns: mergeHistoryTurns(state.turns, action.turns),
+      };
+    }
     case 'historyLoaded': {
       if (state.threadId && state.threadId !== action.threadId) {
         // Stale history for a previous thread — ignore.
         return state;
       }
-      const merged = mergeHistoryTurns(
-        state.threadId === action.threadId ? state.turns : [],
+      const sameThread = state.threadId === action.threadId;
+      // A resumed reply still running keeps its placeholder and what streamed
+      // into it; once it finished, history carries its prompt and answer.
+      const keepResumed =
+        sameThread && state.resumed != null && !state.resumed.ended && action.turnActive === true;
+      const resumedId = sameThread && !keepResumed ? state.resumed?.turnId : undefined;
+      let turns = mergeHistoryTurns(
+        sameThread ? state.turns.filter(t => t.id !== resumedId) : [],
         action.turns,
       );
-      const process = action.process ?? emptyProcessCounts();
+      let process = action.process ?? emptyProcessCounts();
+      let trace = action.trace ?? state.trace;
       const hitl = action.hitl === undefined ? state.hitl : action.hitl;
+      let idSeq = state.idSeq;
+      // A pause reported by history gets the same card a live `hitl_required`
+      // would have drawn, so the reopened thread can still be answered.
+      if (
+        action.hitl &&
+        !turns.some(t => t.kind === 'hitl' && t.pendingId === action.hitl?.pendingId)
+      ) {
+        const next = nextId(state, 'h');
+        idSeq = next.idSeq;
+        turns = [
+          ...turns.filter(t => t.kind !== 'hitl'),
+          {
+            kind: 'hitl',
+            id: next.id,
+            pendingId: action.hitl.pendingId,
+            summary: action.hitl.summary,
+            detail: action.hitl.detail,
+            actionType: action.hitl.actionType,
+            questions: action.hitl.questions,
+            allowedDecisions: action.hitl.allowedDecisions,
+            actions: action.hitl.actions,
+            process: action.hitl.process,
+          },
+        ];
+      }
       // Preserve an in-flight live turn; history must not unlock the composer mid-stream.
       const liveBusy = state.streaming || state.stopRequested || state.busy;
+      // A turn still running server-side reads as replying from the first
+      // frame; the subscribe reply (`turn_status`) confirms or clears it.
+      const remoteStreaming = action.turnActive === true && hitl === null;
+      let resumed = keepResumed ? state.resumed : null;
+      if (remoteStreaming && !liveBusy && !keepResumed) {
+        // History ends at the previous answer; without a boundary the running
+        // reply's tokens would be appended to it. Its own trace starts empty.
+        const next = nextId({ idSeq } as ChatTurnState, 'a');
+        idSeq = next.idSeq;
+        turns = [...turns, { kind: 'assistant', id: next.id, text: '' }];
+        resumed = { turnId: next.id, ended: false };
+        process = emptyProcessCounts();
+        trace = [];
+      } else if (keepResumed) {
+        process = state.process;
+        trace = state.trace;
+      }
       return {
         ...state,
+        idSeq,
         threadId: action.threadId,
-        turns: merged,
+        turns,
         hitl,
         process,
-        trace: action.trace ?? state.trace,
-        streaming: liveBusy ? state.streaming : false,
-        busy: liveBusy || hitl !== null,
+        trace,
+        resumed,
+        // History rows carry their own citations; only a live turn keeps
+        // collecting into the running list.
+        citations: liveBusy ? state.citations : [],
+        streaming: liveBusy ? state.streaming || remoteStreaming : remoteStreaming,
+        busy: liveBusy || remoteStreaming || hitl !== null,
         stopRequested: liveBusy ? state.stopRequested : false,
       };
     }
@@ -718,6 +854,7 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
             id,
             text: action.text,
             attachments: action.attachments,
+            at: action.at,
           },
         ],
         streaming: true,
@@ -728,6 +865,7 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
         // Each send starts a fresh trace and process count; prior turns keep theirs.
         process: emptyProcessCounts(),
         trace: [],
+        citations: [],
         stopRequested: false,
       };
     }
@@ -777,6 +915,8 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
         state.idSeq,
         action.delta,
         buildTurnProcess(state.trace, state.process),
+        action.at,
+        state.citations,
       );
       return {
         ...state,
@@ -857,7 +997,10 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
       let optimisticUserId: string | null = null;
       if (action.userMessage) {
         const next = nextId({ idSeq } as ChatTurnState, 'u');
-        turns = [...turnsWithoutHitl, { kind: 'user', id: next.id, text: action.userMessage }];
+        turns = [
+          ...turnsWithoutHitl,
+          { kind: 'user', id: next.id, text: action.userMessage, at: action.at },
+        ];
         idSeq = next.idSeq;
         optimisticUserId = next.id;
       }
@@ -897,6 +1040,7 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
           questions: restore.questions,
           allowedDecisions: restore.allowedDecisions,
           actions: restore.actions,
+          calls: restore.calls,
           process: restore.process,
         });
       }
@@ -954,18 +1098,28 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
           };
         }
         case 'tool_call_chunk': {
-          const frame = action.frame as { name?: unknown; index?: unknown; display_name?: unknown };
+          const frame = action.frame as {
+            name?: unknown;
+            index?: unknown;
+            display_name?: unknown;
+            id?: unknown;
+            args?: unknown;
+          };
           const rawName = typeof frame.name === 'string' ? frame.name : '';
           const displayName =
             typeof frame.display_name === 'string' ? frame.display_name : undefined;
-          if (!rawName.trim() && !displayName?.trim()) {
-            return next;
-          }
+          // Chunks after the first often carry only an arguments delta.
           const trace = appendToolCall(next.trace, {
             index: typeof frame.index === 'number' ? frame.index : next.trace.length,
             name: rawName,
             displayName,
+            id: typeof frame.id === 'string' ? frame.id : undefined,
+            args: frame.args,
+            at: action.receivedAt,
           });
+          if (trace === next.trace) {
+            return next;
+          }
           const turns = attachProcessToLastAssistant(
             next.turns,
             buildTurnProcess(trace, next.process),
@@ -976,8 +1130,40 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
             turns,
           };
         }
-        case 'turn.started':
+        case 'tool_result': {
+          let trace = next.trace;
+          for (const result of toolResultsFromFrame(action.frame)) {
+            trace = applyToolResult(trace, result, action.receivedAt);
+          }
+          if (trace !== next.trace) {
+            next = {
+              ...next,
+              trace,
+              turns: attachProcessToLastAssistant(
+                next.turns,
+                buildTurnProcess(trace, next.process),
+              ),
+            };
+          }
+          const incoming = citationsFromToolResultFrame(action.frame);
+          const citations = mergeCitations(next.citations, incoming);
+          if (citations === next.citations) {
+            return next;
+          }
+          return {
+            ...next,
+            citations,
+            turns: attachCitationsToLastAssistant(next.turns, incoming),
+          };
+        }
         case 'turn.resumed':
+          // The subscribe baseline of a turn that still waits on the user:
+          // nothing runs, so keep the card and show no typing indicator.
+          if ((action.frame as { phase?: unknown }).phase === 'hitl_paused') {
+            return { ...next, streaming: false, busy: next.hitl !== null, stopRequested: false };
+          }
+        // falls through
+        case 'turn.started':
           return {
             ...next,
             streaming: true,
@@ -990,6 +1176,10 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
           };
         case 'turn_status': {
           const active = (action.frame as { active?: unknown }).active === true;
+          if (!active) {
+            // Finished between the history read and the subscribe.
+            next = endResumed(next);
+          }
           return {
             ...next,
             streaming: active,
@@ -998,13 +1188,17 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
           };
         }
         case 'turn.ended':
-        case 'done':
-          return clearBusy(next);
+        case 'done': {
+          // A pause for approval leaves its call waiting, not stopped.
+          const paused = (action.frame as { hitl_paused?: unknown }).hitl_paused === true;
+          return clearBusy(endResumed(paused ? next : settleTrace(next)));
+        }
         case 'error': {
+          next = settleTrace(next);
           const message = (action.frame as { message?: unknown }).message;
           const { id, idSeq } = nextId(next, 'e');
           return clearBusy({
-            ...next,
+            ...endResumed(next),
             idSeq,
             hitl: null,
             hitlErrorId: null,
@@ -1039,11 +1233,11 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
           const hitl: HitlPending = {
             pendingId,
             summary: parsed.summary,
-            detail: parsed.detail,
             actionType: parsed.actionType,
             questions: parsed.questions,
             allowedDecisions: parsed.allowedDecisions,
             actions: parsed.actions,
+            calls: parsed.calls,
             process: hitlProcess,
           };
           return {
@@ -1062,11 +1256,11 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
                 id,
                 pendingId,
                 summary: parsed.summary,
-                detail: parsed.detail,
                 actionType: parsed.actionType,
                 questions: parsed.questions,
                 allowedDecisions: parsed.allowedDecisions,
                 actions: parsed.actions,
+                calls: parsed.calls,
                 process: hitlProcess,
               },
             ],
@@ -1091,7 +1285,7 @@ export function reduceChatTurn(state: ChatTurnState, action: ChatTurnAction): Ch
           return {
             ...next,
             idSeq,
-            turns: [...next.turns, { kind: 'user', id, text: content }],
+            turns: [...next.turns, { kind: 'user', id, text: content, at: action.at }],
           };
         }
         default:

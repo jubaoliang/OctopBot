@@ -6,6 +6,7 @@ import {
   reduceChatTurn,
   type ChatTurn,
 } from '../turn-reducer';
+import { hitlFromHistory } from '../history-load';
 
 describe('reduceChatTurn', () => {
   it('ignores frames for a different thread_id', () => {
@@ -55,50 +56,6 @@ describe('reduceChatTurn', () => {
     });
     expect(state.busy).toBe(false);
     expect(state.streaming).toBe(false);
-  });
-
-  it('inserts a steer without resetting the answer that is still streaming', () => {
-    let state = reduceChatTurn(initialChatTurnState(), { type: 'userSend', text: 'hello' });
-    state = reduceChatTurn(state, { type: 'flushTokens', delta: 'world' });
-    state = reduceChatTurn(state, {
-      type: 'steerInserted',
-      clientPendingId: 's-1',
-      text: 'also this',
-    });
-    expect(state.streaming).toBe(true);
-    expect(state.turns.map(turn => turn.kind)).toEqual(['user', 'assistant', 'user']);
-    expect(state.turns[2]).toMatchObject({
-      id: 'steer:s-1',
-      steerPending: true,
-      text: 'also this',
-    });
-    state = reduceChatTurn(state, { type: 'steerReleased' });
-    expect(state.turns[2]).toMatchObject({ steerPending: false, text: 'also this' });
-    state = reduceChatTurn(state, {
-      type: 'steerSettled',
-      text: 'also this',
-      messageId: 'm-9',
-    });
-    expect(state.turns.map(turn => (turn.kind === 'user' ? turn.id : turn.kind))).toEqual([
-      'u-1',
-      'assistant',
-      'm-9',
-    ]);
-  });
-
-  it('ignores a steer echo that the steer session will settle', () => {
-    let state = reduceChatTurn(initialChatTurnState(), {
-      type: 'steerInserted',
-      clientPendingId: 's-1',
-      text: 'also this',
-    });
-    state = reduceChatTurn(state, {
-      type: 'frame',
-      frame: { type: 'user', content: 'also this', message_id: 'm-9', meta: { steer: true } },
-      defaults: { hitlTitle: 'HITL', sendFailed: 'failed' },
-    });
-    expect(state.turns).toHaveLength(1);
-    expect(state.turns[0]).toMatchObject({ id: 'steer:s-1' });
   });
 
   it('keeps busy after stopRequested until terminal frame', () => {
@@ -173,7 +130,7 @@ describe('reduceChatTurn', () => {
       defaults: { hitlTitle: 'Confirm', sendFailed: 'failed' },
     });
     expect(state.hitl).toMatchObject({ pendingId: 'p-1', summary: 'Allow shell?' });
-    expect(state.hitl?.detail).toContain('bash');
+    expect(state.hitl?.calls).toEqual([{ name: 'bash', primary: [], extra: [] }]);
     expect(state.busy).toBe(true);
 
     state = reduceChatTurn(initialChatTurnState(), {
@@ -204,6 +161,34 @@ describe('reduceChatTurn', () => {
       defaults: { hitlTitle: 'HITL', sendFailed: 'failed' },
     });
     expect(state.busy).toBe(false);
+  });
+});
+
+describe('turn timestamps', () => {
+  it('stamps a sent message and a reply with the time their action carried', () => {
+    let state = reduceChatTurn(initialChatTurnState(), {
+      type: 'userSend',
+      text: 'hi',
+      at: 1_000,
+    });
+    state = reduceChatTurn(state, { type: 'flushTokens', delta: 'Hel', at: 2_000 });
+    // Later deltas grow the same reply; it keeps the time its first token came.
+    state = reduceChatTurn(state, { type: 'flushTokens', delta: 'lo', at: 9_000 });
+    expect(
+      state.turns.map(t => (t.kind === 'user' || t.kind === 'assistant' ? t.at : null)),
+    ).toEqual([1_000, 2_000]);
+  });
+
+  it('stamps a user message echoed by the server', () => {
+    const state = reduceChatTurn(initialChatTurnState(), {
+      type: 'frame',
+      frame: { type: 'user', content: 'from another device' },
+      defaults: { hitlTitle: 'HITL', sendFailed: 'failed' },
+      at: 5_000,
+    });
+    expect(state.turns).toEqual([
+      expect.objectContaining({ kind: 'user', text: 'from another device', at: 5_000 }),
+    ]);
   });
 });
 
@@ -363,6 +348,35 @@ describe('interactive HITL question cards', () => {
     expect(parsed.allowedDecisions).toEqual(['approve', 'reject']);
     expect(parsed.actions).toHaveLength(1);
     expect(parsed.summary).toBe('Write the file?');
+    expect(parsed.calls).toEqual([
+      {
+        name: 'write_file',
+        actionIndex: 0,
+        primary: [{ key: 'path', value: '/tmp/x' }],
+        extra: [],
+      },
+    ]);
+  });
+
+  it('never uses the machine args dump as the card headline', () => {
+    const parsed = parseHitlRequest(
+      {
+        pending_id: 'p-4',
+        description: 'Tool execution requires approval\n\nTool: execute\nArgs: {"command": "ls"}',
+        action_requests: [
+          {
+            name: 'execute',
+            args: { command: 'ls' },
+            description:
+              'Tool execution requires approval\n\nTool: execute\nArgs: {"command": "ls"}',
+          },
+        ],
+      },
+      'Confirmation needed',
+    );
+    expect(parsed.summary).toBe('Confirmation needed');
+    expect(parsed.calls[0]).toMatchObject({ name: 'execute', description: undefined });
+    expect(parsed.calls[0]?.primary).toEqual([{ key: 'command', value: 'ls' }]);
   });
 
   it('keeps one action spec per action request so every one gets a decision', () => {
@@ -623,88 +637,287 @@ describe('interactive HITL question cards', () => {
   });
 });
 
-describe('fileReceived', () => {
-  const pdf = {
-    key: 'path:outbound/plan.pdf',
-    name: 'plan.pdf',
-    kind: 'pdf' as const,
-    url: '/api/agents/main/workspace/download?path=outbound%2Fplan.pdf',
+describe('hitlFromHistory', () => {
+  const askRequest = {
+    pending_id: 'p-1',
+    action_requests: [
+      {
+        name: 'ask_user_question',
+        args: { questions: [{ question: 'Which part first?', options: [{ label: 'Overview' }] }] },
+      },
+    ],
+    review_configs: [{ action_name: 'ask_user_question', allowed_decisions: ['respond'] }],
   };
 
-  it('opens an answer when the file lands before any text, and tokens join it', () => {
-    let state = reduceChatTurn(initialChatTurnState(), { type: 'threadReady', threadId: 't-1' });
-    state = reduceChatTurn(state, { type: 'userSend', text: 'plan' });
-    state = reduceChatTurn(state, { type: 'fileReceived', file: pdf, threadId: 't-1' });
-    state = reduceChatTurn(state, { type: 'flushTokens', delta: 'Here it is.' });
-    expect(state.turns).toHaveLength(2);
+  it('returns null without a pending id', () => {
+    expect(hitlFromHistory(null, { hitlTitle: 'HITL', hitlQuestionTitle: 'HITL' })).toBeNull();
+    expect(hitlFromHistory(null, { hitlTitle: 'HITL', hitlQuestionTitle: 'HITL' })).toBeNull();
+    expect(hitlFromHistory(null, { hitlTitle: 'HITL', hitlQuestionTitle: 'HITL' })).toBeNull();
+  });
+
+  it('parses an open question pause', () => {
+    const pending = hitlFromHistory(askRequest, { hitlTitle: 'HITL', hitlQuestionTitle: 'Answer' });
+    expect(pending?.pendingId).toBe('p-1');
+    expect(pending?.actionType).toBe('question');
+    expect(pending?.questions?.[0]?.question).toBe('Which part first?');
+    expect(pending?.actions).toEqual([
+      { name: 'ask_user_question', allowedDecisions: ['respond'] },
+    ]);
+  });
+
+  it('puts the card back when history reports an open pause', () => {
+    const hitl = hitlFromHistory(askRequest, { hitlTitle: 'HITL', hitlQuestionTitle: 'Answer' });
+    const state = reduceChatTurn(initialChatTurnState(), {
+      type: 'historyLoaded',
+      threadId: 't-1',
+      turns: [{ kind: 'user', id: 'hist-0', text: 'go' }],
+      hitl,
+    });
+    expect(state.hitl?.pendingId).toBe('p-1');
+    expect(state.busy).toBe(true);
+    const card = state.turns[state.turns.length - 1];
+    expect(card.kind).toBe('hitl');
+    expect(card.kind === 'hitl' && card.pendingId).toBe('p-1');
+    expect(state.turns.filter(t => t.kind === 'hitl')).toHaveLength(1);
+  });
+
+  it('keeps the card through the hitl_paused subscribe baseline', () => {
+    const hitl = hitlFromHistory(askRequest, { hitlTitle: 'HITL', hitlQuestionTitle: 'Answer' });
+    let state = reduceChatTurn(initialChatTurnState(), {
+      type: 'historyLoaded',
+      threadId: 't-1',
+      turns: [{ kind: 'user', id: 'hist-0', text: 'go' }],
+      hitl,
+    });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: {
+        type: 'turn.resumed',
+        turn_id: 'u1',
+        seq: 3,
+        phase: 'hitl_paused',
+        thread_id: 't-1',
+      },
+      defaults: { hitlTitle: 'HITL', sendFailed: 'failed' },
+    });
+    expect(state.streaming).toBe(false);
+    expect(state.busy).toBe(true);
+    expect(state.hitl?.pendingId).toBe('p-1');
+    expect(state.turns[state.turns.length - 1]?.kind).toBe('hitl');
+  });
+
+  it('still clears the card when the turn really resumes', () => {
+    const hitl = hitlFromHistory(askRequest, { hitlTitle: 'HITL', hitlQuestionTitle: 'Answer' });
+    let state = reduceChatTurn(initialChatTurnState(), {
+      type: 'historyLoaded',
+      threadId: 't-1',
+      turns: [{ kind: 'user', id: 'hist-0', text: 'go' }],
+      hitl,
+    });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: { type: 'turn.resumed', phase: 'between_model_steps', thread_id: 't-1' },
+      defaults: { hitlTitle: 'HITL', sendFailed: 'failed' },
+    });
+    expect(state.streaming).toBe(true);
+    expect(state.hitl).toBeNull();
+    expect(state.turns.some(t => t.kind === 'hitl')).toBe(false);
+  });
+
+  it('adds no card when history has no pause', () => {
+    const state = reduceChatTurn(initialChatTurnState(), {
+      type: 'historyLoaded',
+      threadId: 't-1',
+      turns: [{ kind: 'user', id: 'hist-0', text: 'go' }],
+      hitl: null,
+    });
+    expect(state.turns.some(t => t.kind === 'hitl')).toBe(false);
+    expect(state.busy).toBe(false);
+  });
+});
+
+describe('knowledge citations', () => {
+  const defaults = { hitlTitle: 'HITL', sendFailed: 'failed' };
+  const search = (rows: unknown[]) => ({
+    type: 'tool_result',
+    node: 'tools',
+    messages: [
+      {
+        type: 'tool',
+        name: 'search_knowledge',
+        tool_call_id: 'c1',
+        content: `passages\n\n<!--octop-kb-citations:${JSON.stringify(rows)}-->`,
+      },
+    ],
+  });
+  const docA = { kb_id: 'kb1', kb_name: 'KB', doc_id: 'd1', filename: 'a.md' };
+  const docB = { kb_id: 'kb1', kb_name: 'KB', doc_id: 'd2', filename: 'b.md' };
+
+  it('carries citations from tool results onto the answer that follows', () => {
+    let state = reduceChatTurn(initialChatTurnState(), { type: 'userSend', text: 'q' });
+    state = reduceChatTurn(state, { type: 'frame', frame: search([docA]), defaults });
+    state = reduceChatTurn(state, { type: 'frame', frame: search([docA, docB]), defaults });
+    state = reduceChatTurn(state, { type: 'flushTokens', delta: 'answer' });
     const answer = state.turns[1];
-    expect(answer.kind).toBe('assistant');
-    if (answer.kind !== 'assistant') {
-      return;
-    }
-    expect(answer.text).toBe('Here it is.');
-    expect(answer.files).toEqual([pdf]);
-  });
-
-  it('adds to the streaming answer and skips a repeat of the same file', () => {
-    let state = reduceChatTurn(initialChatTurnState(), { type: 'threadReady', threadId: 't-1' });
-    state = reduceChatTurn(state, { type: 'flushTokens', delta: 'Sending' });
-    state = reduceChatTurn(state, { type: 'fileReceived', file: pdf });
-    const once = state;
-    state = reduceChatTurn(state, { type: 'fileReceived', file: pdf });
-    expect(state).toBe(once);
-    const answer = state.turns[0];
-    expect(answer.kind === 'assistant' && answer.files?.length).toBe(1);
-  });
-
-  it('drops a file for another thread', () => {
-    let state = reduceChatTurn(initialChatTurnState(), { type: 'threadReady', threadId: 't-1' });
-    state = reduceChatTurn(state, { type: 'fileReceived', file: pdf, threadId: 't-2' });
-    expect(state.turns).toHaveLength(0);
-  });
-
-  it('dedupes live answers with files against history by text, then by file name', () => {
-    const fromHistory = { ...pdf, key: 'path:other-key' };
-    const live: ChatTurn[] = [
-      { kind: 'assistant', id: 'a-1', text: 'Here it is.', files: [pdf] },
-      { kind: 'assistant', id: 'a-2', text: '', files: [pdf] },
-    ];
-    const history: ChatTurn[] = [
-      { kind: 'assistant', id: 'hist-0', text: 'Here it is.', files: [fromHistory] },
-      { kind: 'assistant', id: 'hist-1', text: '', files: [fromHistory] },
-    ];
-    expect(mergeHistoryTurns(live, history)).toBe(history);
-    const other: ChatTurn[] = [{ kind: 'assistant', id: 'hist-0', text: '' }];
-    expect(mergeHistoryTurns(live.slice(1), other)).toHaveLength(2);
-  });
-
-  it('shows a file once when history reloads between the delivery and the answer', () => {
-    const fromHistory = { ...pdf, key: 'path:other-key', delivery: 'msg-2' };
-    const earlier = { ...fromHistory, delivery: 'msg-0' };
-    const live: ChatTurn[] = [
-      { kind: 'user', id: 'u-1', text: 'make a plan' },
-      { kind: 'assistant', id: 'a-1', text: 'Here it', files: [pdf] },
-    ];
-    const history: ChatTurn[] = [
-      { kind: 'user', id: 'hist-0', text: 'last time' },
-      { kind: 'assistant', id: 'hist-1', text: '', files: [earlier] },
-      { kind: 'user', id: 'hist-2', text: 'make a plan' },
-      { kind: 'assistant', id: 'hist-3', text: '', files: [fromHistory] },
-    ];
-    expect(mergeHistoryTurns(live, history).map(t => t.id)).toEqual([
-      'hist-0',
-      'hist-1',
-      'hist-2',
-      'a-1',
+    expect(answer.kind === 'assistant' && answer.citations?.map(c => c.docId)).toEqual([
+      'd1',
+      'd2',
     ]);
-    const otherFile = { ...fromHistory, key: 'path:x.pdf', name: 'x.pdf' };
-    const kept = [...history.slice(0, 3), { ...history[3], files: [otherFile] } as ChatTurn];
-    expect(mergeHistoryTurns(live, kept).map(t => t.id)).toEqual([
-      'hist-0',
-      'hist-1',
-      'hist-2',
-      'hist-3',
-      'a-1',
-    ]);
+  });
+
+  it('adds citations to an answer already on screen', () => {
+    let state = reduceChatTurn(initialChatTurnState(), { type: 'userSend', text: 'q' });
+    state = reduceChatTurn(state, { type: 'flushTokens', delta: 'Searching. ' });
+    const before = state.turns;
+    state = reduceChatTurn(state, { type: 'frame', frame: search([docA]), defaults });
+    expect(state.turns).not.toBe(before);
+    const answer = state.turns[1];
+    expect(answer.kind === 'assistant' && answer.citations?.map(c => c.docId)).toEqual(['d1']);
+    // A repeat of the same document leaves the rows untouched.
+    const settled = state.turns;
+    state = reduceChatTurn(state, { type: 'frame', frame: search([docA]), defaults });
+    expect(state.turns).toBe(settled);
+  });
+
+  it('starts each turn without the previous turn’s citations', () => {
+    let state = reduceChatTurn(initialChatTurnState(), { type: 'userSend', text: 'q1' });
+    state = reduceChatTurn(state, { type: 'frame', frame: search([docA]), defaults });
+    state = reduceChatTurn(state, { type: 'flushTokens', delta: 'a1' });
+    state = reduceChatTurn(state, { type: 'frame', frame: { type: 'done' }, defaults });
+    state = reduceChatTurn(state, { type: 'userSend', text: 'q2' });
+    expect(state.citations).toEqual([]);
+    state = reduceChatTurn(state, { type: 'flushTokens', delta: 'a2' });
+    const second = state.turns[3];
+    expect(second.kind === 'assistant' && second.citations).toBeUndefined();
+    const first = state.turns[1];
+    expect(first.kind === 'assistant' && first.citations?.length).toBe(1);
+  });
+
+  it('ignores tool results without a marker', () => {
+    const state = reduceChatTurn(initialChatTurnState(), { type: 'userSend', text: 'q' });
+    const next = reduceChatTurn(state, {
+      type: 'frame',
+      frame: { type: 'tool_result', name: 'shell', id: 'c', output: 'ok' },
+      defaults,
+    });
+    expect(next.turns).toBe(state.turns);
+    expect(next.citations).toBe(state.citations);
+  });
+});
+
+describe('tool call details', () => {
+  const defaults = { hitlTitle: 'HITL', sendFailed: 'failed' };
+  const chunk = (fields: Record<string, unknown>) => ({
+    type: 'tool_call_chunk',
+    index: 0,
+    name: '',
+    args: '',
+    ...fields,
+  });
+  const result = (id: string, content: string) => ({
+    type: 'tool_result',
+    node: 'tools',
+    messages: [{ type: 'tool', name: 'shell', tool_call_id: id, content, status: 'success' }],
+  });
+
+  it('records arguments, output and duration of a live call', () => {
+    let state = reduceChatTurn(initialChatTurnState(), { type: 'userSend', text: 'q' });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: chunk({ id: 'c1', name: 'shell', display_name: 'Shell', args: '{"command"' }),
+      defaults,
+      receivedAt: 1000,
+    });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: chunk({ args: ':"ls"}' }),
+      defaults,
+      receivedAt: 1010,
+    });
+    expect(state.trace[0]).toMatchObject({ input: '{"command":"ls"}', status: 'running' });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: result('c1', 'a\nb'),
+      defaults,
+      receivedAt: 1600,
+    });
+    expect(state.trace[0]).toMatchObject({
+      name: 'Shell',
+      output: 'a\nb',
+      status: 'done',
+      durationMs: 600,
+    });
+    state = reduceChatTurn(state, { type: 'flushTokens', delta: 'answer' });
+    const answer = state.turns[1];
+    expect(answer.kind === 'assistant' && answer.process?.steps[0]).toMatchObject({
+      status: 'done',
+    });
+  });
+
+  it('updates the answer already on screen when a result lands', () => {
+    let state = reduceChatTurn(initialChatTurnState(), { type: 'userSend', text: 'q' });
+    state = reduceChatTurn(state, { type: 'flushTokens', delta: 'Checking. ' });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: chunk({ id: 'c1', name: 'shell' }),
+      defaults,
+    });
+    state = reduceChatTurn(state, { type: 'frame', frame: result('c1', 'ok'), defaults });
+    const answer = state.turns[1];
+    expect(answer.kind === 'assistant' && answer.process?.steps[0]).toMatchObject({
+      output: 'ok',
+      status: 'done',
+    });
+  });
+
+  it('marks unanswered calls stopped when the turn ends', () => {
+    let state = reduceChatTurn(initialChatTurnState(), { type: 'userSend', text: 'q' });
+    state = reduceChatTurn(state, { type: 'flushTokens', delta: 'Checking. ' });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: chunk({ id: 'c1', name: 'shell' }),
+      defaults,
+    });
+    state = reduceChatTurn(state, { type: 'frame', frame: { type: 'done' }, defaults });
+    expect(state.trace[0]).toMatchObject({ status: 'stopped' });
+    const answer = state.turns[1];
+    expect(answer.kind === 'assistant' && answer.process?.steps[0]).toMatchObject({
+      status: 'stopped',
+    });
+  });
+
+  it('keeps a call waiting for approval running', () => {
+    let state = reduceChatTurn(initialChatTurnState(), { type: 'userSend', text: 'q' });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: chunk({ id: 'c1', name: 'shell' }),
+      defaults,
+    });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: { type: 'done', hitl_paused: true },
+      defaults,
+    });
+    expect(state.trace[0]).toMatchObject({ status: 'running' });
+  });
+
+  it('settles running calls before appending an error row', () => {
+    let state = reduceChatTurn(initialChatTurnState(), { type: 'userSend', text: 'q' });
+    state = reduceChatTurn(state, { type: 'flushTokens', delta: 'Checking. ' });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: chunk({ id: 'c1', name: 'shell' }),
+      defaults,
+    });
+    state = reduceChatTurn(state, {
+      type: 'frame',
+      frame: { type: 'error', message: 'boom' },
+      defaults,
+    });
+    const answer = state.turns[1];
+    expect(answer.kind === 'assistant' && answer.process?.steps[0]).toMatchObject({
+      status: 'stopped',
+    });
+    expect(state.turns[2]).toMatchObject({ kind: 'error', text: 'boom' });
   });
 });

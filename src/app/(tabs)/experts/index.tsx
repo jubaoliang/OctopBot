@@ -1,25 +1,31 @@
 import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
-import { Search, Users } from 'lucide-react-native';
+import { Info, Search, UserPlus, Users } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useRouter } from 'expo-router';
+import { useCallback, useMemo, useState } from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
 
 import { ScreenHeader, TOP_EDGES } from '@/platform/screen-header';
 import { useTabBarFootprint } from '@/platform/tab-bar';
 import { AgentAvatar } from '@/components/AgentAvatar';
+import { IconButton } from '@/components/IconButton';
 import { ListGroup, ListRow } from '@/components/List';
-import { EmptyState, SkeletonList } from '@/components/ListStates';
+import { EmptyState, LoadErrorState, RefreshNotice, SkeletonList } from '@/components/ListStates';
 import { SearchField } from '@/components/SearchField';
+import { agentRuntimePhase, describeStartError } from '@/core/agent-runtime';
 import type { AgentSummary } from '@/core/api/types';
+import { classifyLoadError, type LoadErrorKind } from '@/core/api/load-error';
+import { createRequestSequence } from '@/core/request-sequence';
 import { fetchAgents, useAuth } from '@/features/auth';
 import { useAppShell } from '@/features/app-shell';
 import { requestChatHomeAgent } from '@/features/chat-entry';
+import { ExpertCreateSheet } from '@/features/ExpertCreateSheet';
 import { writeLastAgentId } from '@/features/last-agent-store';
 import { useI18n } from '@/i18n/I18nProvider';
 import { haptics } from '@/platform/haptics';
-import { layout, useTokens } from '@/theme';
+import { layout, useTokens, useReadableGutters } from '@/theme';
 import { groupExpertsByConnection } from '@/core/bridge/roster';
 import { filterAgents } from '@/utils/filter-agents';
+import { remoteExpertTag } from '@/utils/remote-expert';
 
 /**
  * 专家 — the live expert roster as an inset-grouped list: avatar, name,
@@ -33,31 +39,65 @@ export default function ExpertsScreen() {
   const { httpClient, user, ready } = useAuth();
   const router = useRouter();
   const tabBarFootprint = useTabBarFootprint();
+  const gutters = useReadableGutters();
   const [agents, setAgents] = useState<AgentSummary[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<LoadErrorKind | null>(null);
   const [query, setQuery] = useState('');
+  const [requests] = useState(createRequestSequence);
+  const [createOpen, setCreateOpen] = useState(false);
 
   const load = useCallback(() => {
     if (!ready || !user) {
       return;
     }
+    const ticket = requests.begin();
     void fetchAgents(httpClient, user)
-      .then(setAgents)
-      .catch(() => undefined)
-      .finally(() => setLoaded(true));
-  }, [ready, user, httpClient]);
+      .then(next => {
+        if (ticket.isLatest()) {
+          setAgents(next);
+          setLoadError(null);
+        }
+      })
+      .catch((error: unknown) => {
+        if (ticket.isLatest()) {
+          setLoadError(classifyLoadError(error));
+        }
+      })
+      .finally(() => {
+        if (ticket.isLatest()) {
+          setLoaded(true);
+          setRefreshing(false);
+        }
+      });
+  }, [ready, user, httpClient, requests]);
 
-  useEffect(() => {
-    load();
-  }, [load]);
+  // Re-read on focus: an expert started from its chat shows as running here.
+  useFocusEffect(load);
 
   const refresh = () => {
     setRefreshing(true);
-    void fetchAgents(httpClient, user)
-      .then(setAgents)
-      .catch(() => undefined)
-      .finally(() => setRefreshing(false));
+    load();
+  };
+
+  const retry = () => {
+    setLoadError(null);
+    setLoaded(false);
+    load();
+  };
+
+  const openChat = (agent: AgentSummary) => {
+    void writeLastAgentId(agent.agent_id);
+    requestChatHomeAgent(agent);
+    router.navigate('/chat');
+  };
+
+  const openDetail = (agent: AgentSummary) => {
+    router.push({
+      pathname: '/experts/[agentId]',
+      params: { agentId: agent.agent_id, name: agent.name },
+    });
   };
 
   const filtered = useMemo(() => filterAgents(agents, query), [agents, query]);
@@ -76,8 +116,12 @@ export default function ExpertsScreen() {
           title={strings.experts.title}
           subtitle={loaded && agents.length > 0 ? strings.experts.count(agents.length) : undefined}
           onMenu={openDrawer}
+          onCompose={() => setCreateOpen(true)}
+          composeLabel={strings.expertCreate.action}
+          composeIcon={<UserPlus size={21} color={tokens.textBody} />}
+          composeSymbol="person.badge.plus"
         />
-        <View style={styles.searchWrap}>
+        <View style={[styles.searchWrap, gutters]}>
           <SearchField
             value={query}
             onChangeText={setQuery}
@@ -88,7 +132,7 @@ export default function ExpertsScreen() {
         </View>
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={[styles.content, { paddingBottom: tabBarFootprint }]}
+          contentContainerStyle={[styles.content, gutters, { paddingBottom: tabBarFootprint }]}
           showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
@@ -101,18 +145,43 @@ export default function ExpertsScreen() {
             />
           }
         >
-          {!loaded ? <SkeletonList /> : null}
+          {!loaded && loadError === null ? <SkeletonList /> : null}
+          {!loaded && loadError !== null ? (
+            <LoadErrorState
+              title={strings.experts.errorTitle}
+              error={loadError}
+              onRetry={retry}
+              retryTestID="experts-retry"
+            />
+          ) : null}
+          {loaded && loadError !== null ? (
+            <RefreshNotice onRetry={refresh} testID="experts-refresh-failed" />
+          ) : null}
           {grouped.map(group => (
             <ListGroup key={group.key} header={showGroupHeaders ? group.label : undefined}>
               {group.agents.map((agent, index) => {
                 // A stopped expert is not an error state: it stays in the
-                // list and recedes instead of being labelled twice over.
+                // list and recedes, with its state as the trailing value.
+                // Its chat offers Start / Retry; a failed start shows why.
+                const phase = agentRuntimePhase(agent.state);
                 const muted = agent.state !== 'running';
+                const status =
+                  phase === 'running' || phase === 'unknown'
+                    ? undefined
+                    : strings.expertRuntime.status[phase];
+                const subtitle =
+                  (phase === 'failed'
+                    ? describeStartError(agent.last_error, strings.expertRuntime.startErrors)
+                    : null) ??
+                  agent.description ??
+                  undefined;
                 return (
                   <ListRow
+                    tag={remoteExpertTag(agent, strings.experts.remoteTag)}
                     key={agent.agent_id}
                     title={agent.name}
-                    subtitle={agent.description ?? undefined}
+                    subtitle={subtitle}
+                    value={status}
                     leading={
                       <AgentAvatar
                         name={agent.name}
@@ -124,15 +193,31 @@ export default function ExpertsScreen() {
                       />
                     }
                     muted={muted}
-                    disclosure
+                    // Row opens the chat; the info button opens the
+                    // expert's page (status, Start, proactive care).
+                    accessory={
+                      <IconButton
+                        label={strings.expertDetail.open(agent.name)}
+                        onPress={() => {
+                          haptics.selection();
+                          openDetail(agent);
+                        }}
+                        size={36}
+                        testID={`expert-info-${agent.agent_id}`}
+                      >
+                        <Info size={20} color={tokens.accent} />
+                      </IconButton>
+                    }
+                    secondaryAction={{
+                      label: strings.expertDetail.open(agent.name),
+                      onPress: () => openDetail(agent),
+                    }}
                     last={index === group.agents.length - 1}
                     testID={`expert-${agent.agent_id}`}
                     accessibilityHint={agent.description ?? undefined}
                     onPress={() => {
                       haptics.selection();
-                      void writeLastAgentId(agent.agent_id);
-                      requestChatHomeAgent(agent);
-                      router.navigate('/chat');
+                      openChat(agent);
                     }}
                   />
                 );
@@ -147,16 +232,27 @@ export default function ExpertsScreen() {
               inline
             />
           ) : null}
-          {loaded && agents.length === 0 ? (
+          {loaded && loadError === null && agents.length === 0 ? (
             <EmptyState
               icon={<Users size={26} color={tokens.textTertiary} />}
               title={strings.experts.emptyTitle}
               hint={strings.experts.emptyHint}
-              action={{ label: strings.experts.retry, onPress: load, testID: 'experts-retry' }}
             />
           ) : null}
         </ScrollView>
       </SafeAreaView>
+      <ExpertCreateSheet
+        visible={createOpen}
+        onClose={() => {
+          setCreateOpen(false);
+          // Also covers a create whose answer never arrived.
+          load();
+        }}
+        onCreated={agent => {
+          setAgents(prev => [...prev.filter(a => a.agent_id !== agent.agent_id), agent]);
+          openChat(agent);
+        }}
+      />
     </View>
   );
 }

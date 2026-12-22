@@ -1,137 +1,36 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 
-import { calendarReader, type DeviceCalendar } from '@/platform/calendar';
-import { contactsReader, type ContactsPermissionState } from '@/platform/contacts';
+import { calendarReader } from '@/platform/calendar';
 import type { SecureStorage } from '@/platform/secure-storage';
-import { telephony, type TelephonyPermissionState } from '@/platform/telephony';
-
 import {
-  CalendarSyncContext,
-  type CalendarSyncValue,
-  type DeviceConsent,
-} from '@/features/calendar-sync-context';
+  configureCalendarSyncStore,
+  useCalendarSync,
+  useCalendarSyncStore,
+} from '@/store/calendar-sync-store';
 
-const CALENDAR_KEY = 'calendar.enabled';
-const CONTACTS_KEY = 'contacts.enabled';
-const ACTIONS_KEY = 'actions.enabled';
-const SMS_KEY = 'sms.enabled';
+export { useCalendarSync };
+export type { DeviceConsent } from '@/store/calendar-sync-store';
 
-/**
- * Device-capability consent. The Connect switches decide which device tools
- * the app registers for an expert session; nothing is synced or uploaded.
- * Reads happen on demand when the expert calls a tool, writes/actions are
- * confirmed in conversation, and dial/compose hand off to the OS.
- */
-export function CalendarSyncProvider({
-  storage,
-  children,
-}: {
-  storage: SecureStorage;
-  children: ReactNode;
-}) {
-  const [consent, setConsentState] = useState<DeviceConsent>({
-    calendar: false,
-    contacts: false,
-    actions: true,
-    sms: false,
-  });
-  const [permission, setPermission] = useState<'granted' | 'denied' | 'undetermined'>(
-    'undetermined',
-  );
-  const [contactsPermission, setContactsPermission] =
-    useState<ContactsPermissionState>('undetermined');
-  const [smsPermission, setSmsPermission] = useState<TelephonyPermissionState>('undetermined');
-  const [calendars, setCalendars] = useState<DeviceCalendar[]>([]);
+function CalendarListSync() {
+  const permission = useCalendarSyncStore(s => s.permission);
 
-  // Hydrate persisted consent once per mount.
-  useEffect(() => {
-    let cancelled = false;
-    void Promise.all([
-      storage.get(CALENDAR_KEY),
-      storage.get(CONTACTS_KEY),
-      storage.get(ACTIONS_KEY),
-      storage.get(SMS_KEY),
-    ])
-      .then(([calendarValue, contactsValue, actionsValue, smsValue]) => {
-        if (cancelled) {
-          return;
-        }
-        setConsentState({
-          calendar: calendarValue === 'true',
-          contacts: contactsValue === 'true',
-          actions: actionsValue !== 'false',
-          sms: smsValue === 'true',
-        });
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [storage]);
-
-  const refreshPermission = useCallback(async () => {
-    const [calendarState, contactsState, smsState] = await Promise.all([
-      calendarReader.getPermissionStatus(),
-      contactsReader.getPermissionStatus(),
-      telephony.getPermissionStatus('sms'),
-    ]);
-    setPermission(calendarState);
-    setContactsPermission(contactsState);
-    setSmsPermission(smsState);
-  }, []);
-
-  const requestCalendarPermissions = useCallback(
-    () =>
-      calendarReader.requestPermissions().then(state => {
-        setPermission(state);
-        return state;
-      }),
-    [],
-  );
-
-  const requestContactsPermissions = useCallback(
-    () =>
-      contactsReader.requestPermissions().then(state => {
-        setContactsPermission(state);
-        return state;
-      }),
-    [],
-  );
-
-  const requestSmsPermissions = useCallback(
-    () =>
-      telephony.requestPermissions('sms').then(state => {
-        setSmsPermission(state);
-        return state;
-      }),
-    [],
-  );
-
-  // Load the device calendar list whenever permission becomes granted.
   useEffect(() => {
     if (permission !== 'granted') {
-      let cancelled = false;
-      void Promise.resolve().then(() => {
-        if (!cancelled) {
-          setCalendars([]);
-        }
-      });
-      return () => {
-        cancelled = true;
-      };
+      useCalendarSyncStore.getState().setCalendars([]);
+      return;
     }
     let cancelled = false;
     void calendarReader
       .getReadableCalendars()
       .then(list => {
         if (!cancelled) {
-          setCalendars(list);
+          useCalendarSyncStore.getState().setCalendars(list);
         }
       })
       .catch(() => {
         if (!cancelled) {
-          setCalendars([]);
+          useCalendarSyncStore.getState().setCalendars([]);
         }
       });
     return () => {
@@ -139,77 +38,44 @@ export function CalendarSyncProvider({
     };
   }, [permission]);
 
-  const setConsent = useCallback(
-    (patch: Partial<DeviceConsent>) => {
-      setConsentState(prev => {
-        const next = { ...prev, ...patch };
-        if (patch.calendar !== undefined) {
-          void storage.set(CALENDAR_KEY, String(next.calendar)).catch(() => undefined);
-        }
-        if (patch.contacts !== undefined) {
-          void storage.set(CONTACTS_KEY, String(next.contacts)).catch(() => undefined);
-        }
-        if (patch.actions !== undefined) {
-          void storage.set(ACTIONS_KEY, String(next.actions)).catch(() => undefined);
-        }
-        if (patch.sms !== undefined) {
-          void storage.set(SMS_KEY, String(next.sms)).catch(() => undefined);
-        }
-        return next;
-      });
-      if (patch.calendar === true) {
-        void requestCalendarPermissions();
-      }
-      if (patch.contacts === true) {
-        void requestContactsPermissions();
-      }
-      if (patch.sms === true) {
-        void requestSmsPermissions();
-      }
-    },
-    [storage, requestCalendarPermissions, requestContactsPermissions, requestSmsPermissions],
-  );
+  return null;
+}
 
-  // App resume: permissions can change in OS Settings while we're backgrounded.
+/**
+ * Configures secure storage, hydrates consent, and keeps OS permissions fresh.
+ */
+export function CalendarSyncBootstrap({
+  storage,
+  children,
+}: {
+  storage: SecureStorage;
+  children: ReactNode;
+}) {
   useEffect(() => {
+    configureCalendarSyncStore(storage);
+    void useCalendarSyncStore.getState().hydrateConsent();
+  }, [storage]);
+
+  useEffect(() => {
+    const refresh = () => {
+      void useCalendarSyncStore.getState().refreshPermission();
+    };
+    refresh();
     const subscription = AppState.addEventListener('change', state => {
       if (state === 'active') {
-        void refreshPermission();
+        refresh();
       }
     });
     return () => subscription.remove();
-  }, [refreshPermission]);
+  }, []);
 
-  useEffect(() => {
-    void Promise.resolve().then(() => refreshPermission());
-  }, [refreshPermission]);
-
-  const value = useMemo<CalendarSyncValue>(
-    () => ({
-      consent,
-      setConsent,
-      permission,
-      contactsPermission,
-      smsPermission,
-      refreshPermission,
-      requestCalendarPermissions,
-      requestContactsPermissions,
-      requestSmsPermissions,
-      calendars,
-    }),
-    [
-      consent,
-      setConsent,
-      permission,
-      contactsPermission,
-      smsPermission,
-      refreshPermission,
-      requestCalendarPermissions,
-      requestContactsPermissions,
-      requestSmsPermissions,
-      calendars,
-    ],
+  return (
+    <>
+      <CalendarListSync />
+      {children}
+    </>
   );
-
-  return <CalendarSyncContext.Provider value={value}>{children}</CalendarSyncContext.Provider>;
 }
+
+/** @deprecated Use CalendarSyncBootstrap — kept for import path stability during migration. */
+export const CalendarSyncProvider = CalendarSyncBootstrap;

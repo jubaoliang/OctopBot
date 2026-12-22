@@ -32,13 +32,13 @@ _Preview images are design frames; real-app screenshots land as the UI passes fi
 | History    | Threads grouped per expert in the drawer; opening one replays it in place                                                    |
 | Automation | Cron jobs per expert with instant enable/disable toggles                                                                     |
 | Theming    | Light/dark + accent palettes; the default is the design language: monochrome ink                                             |
-| Platform   | Liquid Glass tab bar on iOS 26+, Material navigation on Android, safe-area aware everywhere                                  |
+| Platform   | Drawer navigation (no tab bar), native iOS menus and headers, safe-area aware everywhere                                     |
 | i18n       | Full Chinese and English UI                                                                                                  |
 
 ## 🧭 Roadmap
 
-- ✅ Shipped: streaming chat, expert roster, thread history, cron automation, bilingual UI, theming
-- 🔨 In progress: message actions (copy / regenerate), knowledge-base browsing, Release builds
+- ✅ Shipped: streaming chat, expert roster, thread history, cron automation, message actions (copy / select text / share / regenerate / edit and resend / branch from a reply), read-only conversation links, bilingual UI, theming
+- 🔨 In progress: knowledge-base browsing, Release builds
 - 🔜 Planned: push notifications (proactive care), expert hub install, HarmonyOS via [expo-harmony](https://github.com/renbaoshuo/expo-harmony) on the same JS codebase
 
 ## 🚀 Quick start
@@ -65,7 +65,7 @@ pnpm run ios        # or: pnpm run android — first run compiles the native pro
 | Motion           | Reanimated 4 + worklets, Gesture Handler                                                 |
 | Native surface   | expo-glass-effect (iOS 26 Liquid Glass), expo-blur fallback, expo-secure-store           |
 | Backend contract | REST + WebSocket per [`docs/api-contract.md`](docs/api-contract.md) (server Octop 1.0.x) |
-| Tests            | Jest + jest-expo, Maestro E2E                                                            |
+| Tests            | Vitest, Maestro E2E                                                                      |
 | Quality gates    | ESLint (strict, type-checked), Prettier, commitlint + Conventional Commits               |
 
 ## 🧪 Testing
@@ -97,7 +97,7 @@ Local `android/` trees from `expo prebuild` still default release to the debug k
 ```
 src/
   app/          # expo-router screens
-  components/   # shared UI (glass tab bar, drawer, markdown turns, avatars)
+  components/   # shared UI (drawer, markdown turns, avatars)
   core/         # pure TS: API clients, chat WebSocket, contract types
   features/     # auth, app shell
   platform/     # per-platform capability wrappers (glass, secure storage)

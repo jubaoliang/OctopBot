@@ -13,16 +13,27 @@ appId: com.tencent.octopbot
     timeout: 60000
 # Chat home greeting (en or zh)
 - assertVisible: '.*(personal AI companion|专属 AI 伙伴|Hi!).*'
-# Tab bar labels
-- assertVisible: '.*(Chats|对话).*'
-- assertVisible: '.*(Experts|专家).*'
-- assertVisible: '.*(Automation|自动化).*'
-- assertVisible: '.*(Me|我的).*'
+# Drawer sections (there is no tab bar)
+- tapOn:
+    id: 'header-menu'
+- assertVisible:
+    id: 'drawer-chat'
+- assertVisible:
+    id: 'drawer-experts'
+- assertVisible:
+    id: 'drawer-automation'
+- assertVisible:
+    id: 'drawer-me'
+- tapOn:
+    id: 'drawer-chat'
 # Composer chrome
 - assertVisible: '.*(Message your AI assistant|给 AI 助手发消息).*'
 
-# Experts tab
-- tapOn: '.*(Experts|专家).*'
+# Experts section
+- tapOn:
+    id: 'header-menu'
+- tapOn:
+    id: 'drawer-experts'
 - extendedWaitUntil:
     visible: '.*Case Support Desk.*'
     timeout: 30000

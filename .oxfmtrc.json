@@ -1,0 +1,25 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 100,
+  "singleQuote": true,
+  "trailingComma": "all",
+  "arrowParens": "avoid",
+  "semi": true,
+  "sortPackageJson": false,
+  "ignorePatterns": [
+    "node_modules/**",
+    ".expo/**",
+    "dist/**",
+    "coverage/**",
+    "ios/**",
+    "android/**",
+    "harmony/**",
+    "assets/**",
+    "src/legal/licenses.json",
+    "pnpm-lock.yaml",
+    "*.hap",
+    "*.ipa",
+    "*.apk",
+    ".agents/**"
+  ]
+}

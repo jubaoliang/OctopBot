@@ -4,7 +4,12 @@ import { logConnection, type ConnectionSocket } from '../connection-log';
 import type { HandshakeRejection } from './handshake-probe';
 
 export type ChatConnectionStatus =
-  'idle' | 'connecting' | 'open' | 'reconnecting' | 'closed' | 'unauthorized';
+  | 'idle'
+  | 'connecting'
+  | 'open'
+  | 'reconnecting'
+  | 'closed'
+  | 'unauthorized';
 
 export interface ChatSocketOptions {
   /** Full chat WS path on the server, e.g. `/api/agents/{id}/chat/ws`. */

@@ -4,27 +4,33 @@ import {
   DefaultTheme,
   Stack,
   ThemeProvider as NavThemeProvider,
-  usePathname,
+  useSegments,
 } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo } from 'react';
 import { View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { enableFreeze } from 'react-native-screens';
 
-import { AppDrawer, type DrawerRoute } from '@/components/AppDrawer';
+import { AppDrawer } from '@/components/AppDrawer';
+import { drawerSection } from '@/utils/drawer-section';
 import { LaunchSplash } from '@/components/LaunchSplash';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { canUseRemoteDesktop } from '@/core/desktop/access';
 import { AuthProvider, useAuth } from '@/features/auth';
 import { LoginScreen } from '@/features/LoginScreen';
 import { AppShellProvider, useAppShell } from '@/features/app-shell';
 import { CalendarSyncProvider } from '@/features/calendar-sync';
+import { ChatPreferencesProvider } from '@/features/chat-preferences';
+import { DeviceApprovalBanner } from '@/features/DeviceApprovalBanner';
 import { DeviceToolsProvider } from '@/features/device-tools';
 import { NotificationsProvider } from '@/features/notifications';
 import { SessionSocketProvider } from '@/features/session-socket';
 import { registerLastAgentStore } from '@/features/last-agent-store';
+import { registerDraftStorage } from '@/features/composer-drafts';
+import { VoiceCallSettingsProvider } from '@/features/voice-call-settings';
 import { I18nProvider, useI18n } from '@/i18n/I18nProvider';
 import { NATIVE_HEADERS } from '@/platform/screen-header';
 import { expoSecureStorage } from '@/platform/secure-store';
@@ -37,9 +43,6 @@ import {
   useBranchFade,
   useStackAnimation,
 } from '@/theme';
-
-/** How long the launch screen stays up at minimum. */
-const LAUNCH_HOLD_MS = 800;
 
 /**
  * Branch wrapper: fills the themed background view so the swap fades below
@@ -59,25 +62,16 @@ SplashScreen.setOptions({ duration: 400, fade: true });
 // queued updates replay in one commit on focus. No-op on web.
 enableFreeze(true);
 
-/** Maps the current path to the drawer row that should read as selected. */
-function drawerRouteFor(pathname: string): DrawerRoute | null {
-  if (pathname.startsWith('/knowledge')) {
-    return 'knowledge';
-  }
-  if (pathname.startsWith('/usage')) {
-    return 'usage';
-  }
-  if (pathname.startsWith('/connect')) {
-    return 'connect';
-  }
-  if (pathname.startsWith('/settings') || pathname.startsWith('/licenses')) {
-    return 'settings';
-  }
-  return null;
-}
+/**
+ * Every screen opened from outside (a deep link, a notification) lands on top
+ * of the tab group, so Back and the swipe-back gesture always have somewhere
+ * to go. The tab group and the chat stack anchor their own roots the same way
+ * (see `(tabs)/_layout.tsx`, `(tabs)/chat/_layout.tsx`).
+ */
+export const unstable_settings = { anchor: '(tabs)' };
 
 function RootNavigator() {
-  const { resolvedMode, tokens } = useTheme();
+  const { resolvedMode, tokens, hydrated: themeHydrated } = useTheme();
   // Reduce Motion swaps the platform push for a fade (HIG: fewer/gentler).
   const stackAnimation = useStackAnimation();
   const {
@@ -86,14 +80,17 @@ function RootNavigator() {
     closeDrawer,
     finishDrawerClose,
     drawerGroups,
+    drawerActiveChat,
     navigate,
     loadGroupThreads,
     openThread,
     pinThread,
+    renameThread,
     deleteThread,
   } = useAppShell();
   const { ready, user } = useAuth();
-  const pathname = usePathname();
+  const { t: strings } = useI18n();
+  const segments = useSegments();
   // Top-level swaps (splash → login, splash → app, login → app) share one
   // fade pair with the splash exit so the handover reads as one surface.
   const { entering: branchEntering, exiting: branchExiting } = useBranchFade();
@@ -114,35 +111,37 @@ function RootNavigator() {
         background: palette.bg,
         card: palette.bg,
         text: palette.textPrimary,
+        // iOS tints the header's back chevron with `primary`; keep it in the
+        // same ink as the menu and compose glyphs beside it.
+        primary: tokens.textBody,
+        border: tokens.borderSubtle,
+        notification: tokens.accent,
       },
     };
-  }, [effectiveDark]);
+  }, [effectiveDark, tokens.textBody, tokens.borderSubtle, tokens.accent]);
 
   // Stable across the pathname/drawer re-renders RootNavigator sees.
   const rootStyle = useMemo(() => [APP_ROOT_STYLE, { backgroundColor: tokens.bg }], [tokens.bg]);
 
   const [fontsLoaded, fontError] = useFonts({ SpaceMono_400Regular });
-  // The launch screen is a brand beat, not just a spinner: hold it briefly so
-  // it reads as one instead of flashing between the native splash and the app.
-  const [launchSeen, setLaunchSeen] = useState(false);
-  useEffect(() => {
-    const timer = setTimeout(() => setLaunchSeen(true), LAUNCH_HOLD_MS);
-    return () => clearTimeout(timer);
-  }, []);
   // A missing font asset must not trap the app behind the splash/gate —
   // fall through and let code fences use the platform monospace face.
   const fontsReady = fontsLoaded || fontError !== null;
+  // The native splash stays up until the stored Light/Dark choice is known,
+  // so the first frames it uncovers are already in the right theme. No
+  // minimum hold on top: the launch screen is not a branding moment (HIG).
+  const launchReady = fontsReady && themeHydrated;
 
   useEffect(() => {
-    if (!fontsReady) {
+    if (!launchReady) {
       return;
     }
     void SplashScreen.hideAsync().catch(() => {
       // Already hidden.
     });
-  }, [fontsReady]);
+  }, [launchReady]);
 
-  if (!fontsReady) {
+  if (!launchReady) {
     return <LaunchSplash />;
   }
 
@@ -150,7 +149,7 @@ function RootNavigator() {
     <NavThemeProvider value={navTheme}>
       <StatusBar style={effectiveDark ? 'light' : 'dark'} />
       <View style={rootStyle}>
-        {!ready || !launchSeen ? (
+        {!ready ? (
           <LaunchSplash />
         ) : !user ? (
           // Distinct keys force a real unmount/mount on branch swaps — the
@@ -170,29 +169,44 @@ function RootNavigator() {
           // tears down invites native-view teardown artifacts. Logout is
           // rare; the incoming login fade carries the swap.
           <Animated.View key="app" entering={branchEntering} style={APP_ROOT_STYLE}>
-            <Stack
-              screenOptions={{
-                headerShown: NATIVE_HEADERS,
-                ...stackAnimation,
-                contentStyle: { backgroundColor: tokens.bg },
-              }}
+            {/* While the drawer is open the screen behind it is out of reach
+                for VoiceOver and TalkBack, the same as for touch. */}
+            <View
+              collapsable={false}
+              style={APP_ROOT_STYLE}
+              accessibilityElementsHidden={drawerOpen}
+              importantForAccessibility={drawerOpen ? 'no-hide-descendants' : 'auto'}
             >
-              {/* The tab group carries its own stacks; a header here would
-                  stack a second bar above theirs. */}
-              <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-            </Stack>
+              <Stack
+                screenOptions={{
+                  headerShown: NATIVE_HEADERS,
+                  ...stackAnimation,
+                  contentStyle: { backgroundColor: tokens.bg },
+                }}
+              >
+                {/* The tab group carries its own stacks; a header here would
+                    stack a second bar above theirs. */}
+                <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+              </Stack>
+              {/* Device actions waiting on a thread that is not on screen. */}
+              <DeviceApprovalBanner />
+            </View>
             {drawerPresented ? (
               <AppDrawer
                 visible={drawerOpen}
                 onClose={closeDrawer}
                 onDismissed={finishDrawerClose}
-                activeRoute={drawerRouteFor(pathname)}
+                activeChat={drawerActiveChat}
                 onNavigate={navigate}
+                section={drawerSection(segments)}
+                accountName={user?.username ?? strings.me.notLoggedIn}
                 groups={drawerGroups}
                 onGroupPress={loadGroupThreads}
                 onThreadPress={openThread}
                 onThreadPin={pinThread}
+                onThreadRename={renameThread}
                 onThreadDelete={deleteThread}
+                showRemoteDesktop={canUseRemoteDesktop(user)}
               />
             ) : null}
           </Animated.View>
@@ -241,12 +255,21 @@ export default function RootLayout() {
     () => expoSecureStorage.get('chat.lastAgentId'),
     id => expoSecureStorage.set('chat.lastAgentId', id),
   );
+  // Unsent composer drafts outlive a restart; registration is idempotent.
+  registerDraftStorage(
+    key => expoSecureStorage.get(key),
+    (key, value) => expoSecureStorage.set(key, value),
+  );
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <KeyboardProvider>
         <ThemeProvider storage={expoSecureStorage}>
           <I18nProvider storage={expoSecureStorage}>
-            <RootWithBoundary />
+            <ChatPreferencesProvider storage={expoSecureStorage}>
+              <VoiceCallSettingsProvider storage={expoSecureStorage}>
+                <RootWithBoundary />
+              </VoiceCallSettingsProvider>
+            </ChatPreferencesProvider>
           </I18nProvider>
         </ThemeProvider>
       </KeyboardProvider>

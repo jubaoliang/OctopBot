@@ -19,4 +19,14 @@ export class SettingsApi {
       return DEFAULT_MAX_UPLOAD_MB;
     }
   }
+
+  /** The server's timezone (`default_timezone`); null when it cannot be read. */
+  async getTimezone(): Promise<string | null> {
+    try {
+      const body = await this.http.get<{ timezone?: unknown }>('/api/settings/timezone');
+      return typeof body.timezone === 'string' && body.timezone ? body.timezone : null;
+    } catch {
+      return null;
+    }
+  }
 }

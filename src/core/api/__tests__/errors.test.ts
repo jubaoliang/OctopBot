@@ -30,11 +30,28 @@ describe('parseApiError', () => {
     expect(
       parseApiError(409, { error: { code: 'SETUP_REQUIRED', message: 'x' } }).isSetupRequired,
     ).toBe(true);
-    expect(parseApiError(503, { setup_required: true }).isSetupRequired).toBe(true);
+    const lockdown = parseApiError(503, { setup_required: true });
+    expect(lockdown.isSetupRequired).toBe(true);
+    expect(lockdown.code).toBe('SETUP_REQUIRED');
+  });
+
+  it('does not read a plain 503 as setup-required', () => {
+    expect(parseApiError(503, 'Service Unavailable').isSetupRequired).toBe(false);
+    expect(parseApiError(503, { detail: 'upstream down' }).isSetupRequired).toBe(false);
+    expect(parseApiError(503, { setup_required: false }).isSetupRequired).toBe(false);
   });
 
   it('does not treat every envelope as an auth failure', () => {
     const error = parseApiError(404, { error: { code: 'AGENT_NOT_FOUND', message: 'x' } });
     expect(error.isAuthFailure).toBe(false);
+  });
+
+  it('tells a missing route from a missing resource', () => {
+    expect(parseApiError(404, { detail: 'Not Found' }).isMissingEndpoint).toBe(true);
+    expect(parseApiError(405, { detail: 'Method Not Allowed' }).isMissingEndpoint).toBe(true);
+    expect(
+      parseApiError(404, { error: { code: 'NOT_FOUND', message: 'x' } }).isMissingEndpoint,
+    ).toBe(false);
+    expect(parseApiError(500, { detail: 'boom' }).isMissingEndpoint).toBe(false);
   });
 });

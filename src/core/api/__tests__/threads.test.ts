@@ -30,22 +30,43 @@ describe('ThreadsApi request shapes', () => {
     const api = new ThreadsApi(http);
     await api.list('a1');
     await api.create('a1');
-    await api.history('a1', 't1', { limit: 25, cursor: 'abc' });
+    await api.history('a1', 't1', { limit: 25, offset: 50 });
     await api.update('a1', 't1', { pinned: true });
     await api.remove('a1', 't1');
     await api.cancel('a1', 't1');
     await api.rebind('a1', 't1');
+    await api.fork('a1', 't1', { assistant_turns_from_end: 2, content: 'answer' });
+    await api.shareStatus('a1', 't1');
+    await api.createShare('a1', 't1');
+    await api.revokeShare('a1', 't1');
     expect(calls.map(c => c.path)).toEqual([
       '/api/agents/a1/threads?limit=50',
       '/api/agents/a1/threads',
-      '/api/agents/a1/threads/t1/history?limit=25&cursor=abc',
+      '/api/agents/a1/threads/t1/history?limit=25&offset=50',
       '/api/agents/a1/threads/t1',
       '/api/agents/a1/threads/t1',
       '/api/agents/a1/threads/t1/cancel',
       '/api/agents/a1/session',
+      '/api/agents/a1/threads/t1/fork',
+      '/api/agents/a1/threads/t1/share',
+      '/api/agents/a1/threads/t1/share',
+      '/api/agents/a1/threads/t1/share',
     ]);
-    expect(calls[6].body).toEqual({ thread_id: 't1' });
     expect(calls[3].body).toEqual({ pinned: true });
+    expect(calls[6].body).toEqual({ thread_id: 't1' });
+    expect(calls[7].body).toEqual({ assistant_turns_from_end: 2, content: 'answer' });
+    expect(calls[9].body).toEqual({ rotate: false });
+  });
+
+  it('percent-encodes bridge shadow ids in the path', async () => {
+    const { http, calls } = fakeHttp();
+    const api = new ThreadsApi(http);
+    await api.list('bridge:c1:main');
+    await api.history('bridge:c1:main', 't1');
+    expect(calls.map(c => c.path)).toEqual([
+      '/api/agents/bridge%3Ac1%3Amain/threads?limit=50',
+      '/api/agents/bridge%3Ac1%3Amain/threads/t1/history',
+    ]);
   });
 });
 

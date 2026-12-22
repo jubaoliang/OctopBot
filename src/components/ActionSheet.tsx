@@ -10,6 +10,8 @@ export interface ActionSheetItem {
   onPress: () => void;
   /** Red label for an action that deletes, discards or disconnects. */
   destructive?: boolean;
+  /** Stable E2E id for the drawn row; defaults to `<sheet testID>-<index>`. */
+  testID?: string;
 }
 
 export interface ActionSheetProps {
@@ -22,6 +24,12 @@ export interface ActionSheetProps {
   cancelLabel: string;
   dismissLabel: string;
   onClose: () => void;
+  /**
+   * Fired once the sheet is off screen, after a chosen action has run. Work
+   * that needs the window back — focusing a field, presenting another sheet —
+   * belongs here rather than in the action itself.
+   */
+  onDismissed?: () => void;
   testID?: string;
 }
 
@@ -42,6 +50,7 @@ export function ActionSheet({
   cancelLabel,
   dismissLabel,
   onClose,
+  onDismissed,
   testID,
 }: ActionSheetProps) {
   const t = useTokens();
@@ -63,6 +72,16 @@ export function ActionSheet({
     <BottomSheet
       visible={visible}
       onClose={onClose}
+      // One frame later than the sheet's own signal: the chosen action was
+      // queued on an earlier frame in `choose`, so it has run, and the
+      // sheet's Modal (its own window on Android) has been unmounted.
+      onDismissed={
+        onDismissed
+          ? () => {
+              requestAnimationFrame(() => onDismissed());
+            }
+          : undefined
+      }
       dismissLabel={dismissLabel}
       grabber={false}
       testID={testID}
@@ -86,7 +105,7 @@ export function ActionSheet({
               key={item.label}
               accessibilityRole="button"
               accessibilityLabel={item.label}
-              testID={testID ? `${testID}-${index}` : undefined}
+              testID={item.testID ?? (testID ? `${testID}-${index}` : undefined)}
               highlightInset="inset"
               highlightRadius={radius.card}
               onPress={() => choose(item)}

@@ -1,9 +1,18 @@
 import { StyleSheet, Switch, Text, View } from 'react-native';
-import { Check, ChevronRight } from 'lucide-react-native';
+import { Check, ChevronRight, Minus, Plus } from 'lucide-react-native';
 import type { ReactNode } from 'react';
 
+import { IconButton } from '@/components/IconButton';
 import { PressableHighlight } from '@/components/PressableHighlight';
-import { continuousCorners, layout, radius, typeScale, useTokens } from '@/theme';
+import { GlassSurface } from '@/platform/glass';
+import {
+  continuousCorners,
+  layout,
+  radius,
+  typeScale,
+  useAccessibilityTextSize,
+  useTokens,
+} from '@/theme';
 
 /**
  * iOS inset-grouped settings anatomy (HIG "Lists and tables"):
@@ -18,10 +27,13 @@ import { continuousCorners, layout, radius, typeScale, useTokens } from '@/theme
 export function SettingsSection({
   title,
   footer,
+  footerTone = 'plain',
   children,
 }: {
   title?: string;
   footer?: string;
+  /** `danger` for a footer that reports a failed action. */
+  footerTone?: 'plain' | 'danger';
   children: ReactNode;
 }) {
   const t = useTokens();
@@ -32,11 +44,23 @@ export function SettingsSection({
           {title}
         </Text>
       ) : null}
-      <View style={[styles.group, { backgroundColor: t.surface, borderColor: t.borderSubtle }]}>
+      <GlassSurface
+        glassStyle="regular"
+        style={styles.group}
+        fallbackStyle={{ backgroundColor: t.surface, borderColor: t.borderSubtle }}
+      >
         {children}
-      </View>
+      </GlassSurface>
       {footer ? (
-        <Text style={[styles.sectionFooter, { color: t.textTertiary }]}>{footer}</Text>
+        <Text
+          accessibilityLiveRegion={footerTone === 'danger' ? 'polite' : undefined}
+          style={[
+            styles.sectionFooter,
+            { color: footerTone === 'danger' ? t.danger : t.textTertiary },
+          ]}
+        >
+          {footer}
+        </Text>
       ) : null}
     </View>
   );
@@ -52,6 +76,13 @@ interface SettingsRowProps {
   disclosure?: boolean;
   /** Destructive action: centered title in the danger color. */
   destructive?: boolean;
+  /**
+   * Action row (e.g. Run now): accent, semibold title so it reads as a
+   * command rather than a value, also under the monochrome ink palette.
+   */
+  action?: boolean;
+  /** Pending or unavailable: not tappable, title receded. */
+  disabled?: boolean;
   /** The last row of a group draws no separator. */
   last?: boolean;
   onPress?: () => void;
@@ -64,54 +95,87 @@ export function SettingsRow({
   selected,
   disclosure,
   destructive,
+  action,
+  disabled,
   last,
   onPress,
   testID,
 }: SettingsRowProps) {
   const t = useTokens();
   const isChoice = selected !== undefined;
+  // At accessibility sizes the value moves under the title (iOS Settings).
+  const stacked = useAccessibilityTextSize() && !!value;
+  const titleColor = disabled
+    ? t.textTertiary
+    : destructive
+      ? t.danger
+      : action
+        ? t.accent
+        : t.textBody;
+  const a11y = {
+    accessibilityRole: isChoice
+      ? ('radio' as const)
+      : onPress
+        ? ('button' as const)
+        : ('text' as const),
+    accessibilityState: isChoice ? { selected, disabled } : disabled ? { disabled } : undefined,
+    accessibilityLabel: value ? `${title}, ${value}` : title,
+    testID,
+  };
 
-  return (
-    <PressableHighlight
-      accessibilityRole={isChoice ? 'radio' : onPress ? 'button' : 'text'}
-      accessibilityState={isChoice ? { selected } : undefined}
-      accessibilityLabel={value ? `${title}, ${value}` : title}
-      disabled={!onPress}
-      highlightInset="inset"
-      highlightRadius={radius.field}
-      testID={testID}
-      onPress={onPress}
-      style={styles.row}
+  const body = (
+    <View
+      style={[styles.rowBody, { borderBottomColor: t.separator }, last ? styles.rowBodyLast : null]}
     >
-      <View
-        style={[
-          styles.rowBody,
-          { borderBottomColor: t.separator },
-          last ? styles.rowBodyLast : null,
-        ]}
-      >
+      <View style={stacked ? styles.rowTextStacked : styles.rowText}>
         <Text
           style={[
             styles.rowTitle,
-            { color: destructive ? t.danger : t.textBody },
+            { color: titleColor },
             destructive ? styles.rowTitleCentered : null,
+            action ? styles.rowTitleAction : null,
           ]}
-          numberOfLines={1}
         >
           {title}
         </Text>
         {value ? (
           <Text
-            style={[styles.rowValue, { color: t.textSecondary }]}
-            numberOfLines={1}
+            style={[
+              styles.rowValue,
+              stacked ? styles.rowValueStacked : null,
+              { color: t.textSecondary },
+            ]}
+            numberOfLines={stacked ? undefined : 1}
             ellipsizeMode="middle"
           >
             {value}
           </Text>
         ) : null}
-        {selected ? <Check size={20} strokeWidth={2.5} color={t.accent} /> : null}
-        {disclosure ? <ChevronRight size={18} color={t.textPlaceholder} /> : null}
       </View>
+      {selected ? <Check size={20} strokeWidth={2.5} color={t.accent} /> : null}
+      {disclosure ? <ChevronRight size={18} color={t.textPlaceholder} /> : null}
+    </View>
+  );
+
+  // An info-only row is a plain element: a disabled Pressable would make
+  // screen readers announce it as dimmed.
+  if (!onPress) {
+    return (
+      <View accessible {...a11y} style={styles.row}>
+        {body}
+      </View>
+    );
+  }
+  return (
+    <PressableHighlight
+      {...a11y}
+      disabled={disabled === true}
+      highlightInset="inset"
+      highlightRadius={radius.field}
+      onPress={onPress}
+      style={styles.row}
+    >
+      {body}
     </PressableHighlight>
   );
 }
@@ -122,12 +186,15 @@ export function SettingsRow({
  */
 export function SettingsSwitchRow({
   title,
+  subtitle,
   value,
   onValueChange,
   last = false,
   testID,
 }: {
   title: string;
+  /** A short line under the title saying what the switch does. */
+  subtitle?: string;
   value: boolean;
   onValueChange: (next: boolean) => void;
   /** The last row of a group draws no separator (mirrors `SettingsRow`). */
@@ -144,12 +211,18 @@ export function SettingsSwitchRow({
           last ? styles.rowBodyLast : null,
         ]}
       >
-        <Text style={[styles.rowTitle, { color: t.textBody }]} numberOfLines={1}>
-          {title}
-        </Text>
+        {subtitle ? (
+          <View style={styles.switchText}>
+            <Text style={[styles.rowTitle, { color: t.textBody }]}>{title}</Text>
+            <Text style={[styles.rowSubtitle, { color: t.textSecondary }]}>{subtitle}</Text>
+          </View>
+        ) : (
+          <Text style={[styles.rowTitle, { color: t.textBody }]}>{title}</Text>
+        )}
         <Switch
           accessibilityRole="switch"
           accessibilityLabel={title}
+          accessibilityHint={subtitle}
           value={value}
           onValueChange={onValueChange}
           trackColor={{ true: t.accent, false: t.overlayPressed }}
@@ -157,6 +230,92 @@ export function SettingsSwitchRow({
           ios_backgroundColor={t.overlayPressed}
           testID={testID ? `${testID}-switch` : undefined}
         />
+      </View>
+    </View>
+  );
+}
+
+/**
+ * Stepper row: title, current value, then − / + buttons (44pt targets).
+ * Screen readers get one adjustable element — swipe up / down steps it —
+ * instead of two unlabeled glyphs.
+ */
+export function SettingsStepperRow({
+  title,
+  value,
+  onDecrement,
+  onIncrement,
+  canDecrement = true,
+  canIncrement = true,
+  decrementLabel,
+  incrementLabel,
+  last = false,
+  testID,
+}: {
+  title: string;
+  value: string;
+  onDecrement: () => void;
+  onIncrement: () => void;
+  canDecrement?: boolean;
+  canIncrement?: boolean;
+  decrementLabel: string;
+  incrementLabel: string;
+  last?: boolean;
+  testID?: string;
+}) {
+  const t = useTokens();
+  return (
+    <View
+      style={styles.row}
+      testID={testID}
+      accessible
+      accessibilityRole="adjustable"
+      accessibilityLabel={title}
+      accessibilityValue={{ text: value }}
+      accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+      onAccessibilityAction={event => {
+        if (event.nativeEvent.actionName === 'increment' && canIncrement) {
+          onIncrement();
+        } else if (event.nativeEvent.actionName === 'decrement' && canDecrement) {
+          onDecrement();
+        }
+      }}
+    >
+      <View
+        style={[
+          styles.rowBody,
+          styles.stepperBody,
+          { borderBottomColor: t.separator },
+          last ? styles.rowBodyLast : null,
+        ]}
+      >
+        <Text
+          style={[styles.rowTitle, styles.stepperTitle, { color: t.textBody }]}
+          numberOfLines={2}
+        >
+          {title}
+        </Text>
+        <Text style={[styles.stepperValue, { color: t.textSecondary }]} numberOfLines={1}>
+          {value}
+        </Text>
+        <IconButton
+          label={decrementLabel}
+          onPress={onDecrement}
+          disabled={!canDecrement}
+          size={36}
+          testID={testID ? `${testID}-minus` : undefined}
+        >
+          <Minus size={18} color={canDecrement ? t.accent : t.textPlaceholder} />
+        </IconButton>
+        <IconButton
+          label={incrementLabel}
+          onPress={onIncrement}
+          disabled={!canIncrement}
+          size={36}
+          testID={testID ? `${testID}-plus` : undefined}
+        >
+          <Plus size={18} color={canIncrement ? t.accent : t.textPlaceholder} />
+        </IconButton>
       </View>
     </View>
   );
@@ -183,6 +342,9 @@ const styles = StyleSheet.create({
   row: {
     paddingLeft: layout.screenMargin,
   },
+  rowDisabled: {
+    opacity: 0.45,
+  },
   rowBody: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -195,18 +357,54 @@ const styles = StyleSheet.create({
   rowBodyLast: {
     borderBottomWidth: 0,
   },
+  rowText: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  rowTextStacked: {
+    flex: 1,
+    gap: 2,
+  },
   rowTitle: {
     ...typeScale.body,
-    flexShrink: 0,
+    flexShrink: 1,
     flexGrow: 1,
+  },
+  rowSubtitle: {
+    ...typeScale.footnote,
+  },
+  switchText: {
+    flex: 1,
+    gap: 2,
   },
   rowTitleCentered: {
     textAlign: 'center',
     fontWeight: '500',
   },
+  rowTitleAction: {
+    fontWeight: '600',
+  },
+  stepperTitle: {
+    // Value and buttons keep their size; a long title wraps instead.
+    flexShrink: 1,
+  },
+  stepperBody: {
+    gap: 4,
+    paddingVertical: 4,
+  },
+  stepperValue: {
+    ...typeScale.body,
+    fontVariant: ['tabular-nums'],
+    marginRight: 4,
+  },
   rowValue: {
     ...typeScale.body,
     flexShrink: 1,
     textAlign: 'right',
+  },
+  rowValueStacked: {
+    textAlign: 'auto',
   },
 });

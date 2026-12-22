@@ -1,18 +1,27 @@
 {
   "expo": {
-    "name": "Octop",
+    "name": "OctopBot",
     "slug": "OctopBot",
-    "version": "1.0.0-alpha.5",
+    "version": "1.0.0-alpha.11",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "octopbot",
     "userInterfaceStyle": "automatic",
+    "platforms": ["ios", "android", "harmony"],
     "ios": {
       "icon": "./assets/expo.icon",
       "bundleIdentifier": "com.tencent.octopbot",
+      "supportsTablet": true,
       "infoPlist": {
         "CADisableMinimumFrameDurationOnPhone": true,
-        "NSLocalNetworkUsageDescription": "Allow Octop to connect to your self-hosted server on the local network."
+        "NSLocalNetworkUsageDescription": "Allow OctopBot to connect to your self-hosted server on the local network.",
+        "UISupportedInterfaceOrientations~ipad": [
+          "UIInterfaceOrientationPortrait",
+          "UIInterfaceOrientationPortraitUpsideDown",
+          "UIInterfaceOrientationLandscapeLeft",
+          "UIInterfaceOrientationLandscapeRight"
+        ],
+        "UIBackgroundModes": ["audio"]
       }
     },
     "android": {
@@ -35,12 +44,19 @@
       "predictiveBackGestureEnabled": false,
       "softwareKeyboardLayoutMode": "resize"
     },
+    "harmony": {
+      "bundleName": "com.tencent.octopbot",
+      "label": "OctopBot",
+      "icon": "./assets/images/icon.png",
+      "versionCode": 1
+    },
     "web": {
       "output": "server",
       "favicon": "./assets/images/favicon.png"
     },
     "plugins": [
       "expo-router",
+      "./plugins/with-android-splash-placeholder.js",
       [
         "expo-splash-screen",
         {
@@ -53,28 +69,29 @@
       [
         "expo-speech-recognition",
         {
-          "microphonePermission": "Allow Octop to use the microphone for voice input.",
-          "speechRecognitionPermission": "Allow Octop to transcribe speech into text.",
+          "microphonePermission": "Allow OctopBot to use the microphone for voice input.",
+          "speechRecognitionPermission": "Allow OctopBot to transcribe speech into text.",
           "androidSpeechServicePackages": ["com.google.android.googlequicksearchbox"]
         }
       ],
       [
         "expo-audio",
         {
-          "microphonePermission": "Allow Octop to use the microphone for voice input."
+          "microphonePermission": "Allow OctopBot to use the microphone for voice input."
         }
       ],
       [
         "expo-image-picker",
         {
-          "photosPermission": "Allow Octop to access your photos so you can attach images to messages.",
-          "cameraPermission": "Allow Octop to use the camera so you can attach a photo to a message.",
-          "microphonePermission": "Allow Octop to use the microphone for voice input."
+          "photosPermission": "Allow OctopBot to access your photos so you can attach images to messages.",
+          "cameraPermission": "Allow OctopBot to use the camera so you can attach a photo to a message.",
+          "microphonePermission": "Allow OctopBot to use the microphone for voice input."
         }
       ],
       [
         "expo-font",
         {
+          "platforms": ["ios", "android", "harmony"],
           "ios": {
             "fonts": [
               "./assets/fonts/GoogleSans-Regular.ttf",
@@ -101,13 +118,13 @@
       [
         "expo-calendar",
         {
-          "calendarPermission": "Allow Octop to read your calendar so your assistant knows your schedule."
+          "calendarPermission": "Allow OctopBot to read your calendar so your assistant knows your schedule."
         }
       ],
       [
         "expo-contacts",
         {
-          "contactsPermission": "Allow Octop to read your contacts' names, phone numbers and emails so your assistant can look people up. Syncing is off until you enable it in Connect apps."
+          "contactsPermission": "Allow OctopBot to read your contacts' names, phone numbers and emails so your assistant can look people up. Syncing is off until you enable it in Connect apps."
         }
       ],
       "expo-font",
@@ -115,11 +132,31 @@
       "expo-secure-store",
       "expo-status-bar",
       "expo-web-browser",
-      "./plugins/with-cleartext-http.js"
+      "./plugins/with-cleartext-http.js",
+      "@expo-harmony/expo-constants",
+      "@expo-harmony/expo-notifications",
+      "@expo-harmony/expo-font",
+      "@expo-harmony/expo-audio",
+      "@expo-harmony/expo-calendar",
+      "@expo-harmony/expo-contacts",
+      "@expo-harmony/expo-system-ui",
+      [
+        "@expo-harmony/expo-splash-screen",
+        {
+          "backgroundColor": "#FAFAFA",
+          "dark": {
+            "backgroundColor": "#0E0F13"
+          }
+        }
+      ],
+      "@expo-harmony/expo-status-bar",
+      "./plugins/with-harmony-normalized-ohmurl.js",
+      "@expo-harmony/prebuild-config"
     ],
     "experiments": {
       "typedRoutes": true,
-      "reactCompiler": true
+      "reactCompiler": true,
+      "outOfTreePlatforms": true
     }
   }
 }

@@ -1,5 +1,5 @@
-# Lint / typecheck / unit tests — one job, steps in order (no parallel matrix).
-# Gates match AGENTS.md: eslint + tsc must pass; Jest covers pure-TS core.
+# Lint / format / architecture / typecheck / unit tests / knip — one job, steps in order.
+# Gates match AGENTS.md: oxlint + oxfmt + tsc must pass; Vitest covers pure-TS core.
 name: CI
 
 on:
@@ -22,13 +22,13 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: pnpm
@@ -45,8 +45,17 @@ jobs:
       - name: Lint
         run: pnpm run lint
 
+      - name: Format
+        run: pnpm run fmt:check
+
+      - name: Architecture
+        run: pnpm run architecture:check
+
       - name: Typecheck
         run: pnpm run typecheck
 
       - name: Unit tests
-        run: pnpm test --ci --coverage=false
+        run: pnpm test
+
+      - name: Unused exports / deps
+        run: pnpm run knip

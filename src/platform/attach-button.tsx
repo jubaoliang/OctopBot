@@ -9,7 +9,8 @@ import type { AttachButtonProps } from '@/platform/attach-button.types';
 import { useTokens } from '@/theme';
 
 /**
- * The composer's attach control: a "+" that offers photos, the camera and files.
+ * The composer's "+": photos, the camera and files, then the conversation
+ * settings (mode, model, knowledge).
  *
  * Every target renders this; only the presentation behind it differs. Here the
  * app draws its own action sheet (`src/platform/action-sheet.tsx`); on iOS the
@@ -19,7 +20,7 @@ import { useTokens } from '@/theme';
 /** Visual frame of the "+" glyph; `hitSlop` makes the target 44pt. */
 const GLYPH_FRAME = 28;
 
-export function AttachButton({ onPick, disabled }: AttachButtonProps) {
+export function AttachButton({ onPick, settings, disabled }: AttachButtonProps) {
   const t = useTokens();
   const { t: strings } = useI18n();
   const [sourceOpen, setSourceOpen] = useState(false);
@@ -42,12 +43,17 @@ export function AttachButton({ onPick, disabled }: AttachButtonProps) {
         visible={sourceOpen}
         title={strings.attachments.sourceTitle}
         items={[
-          {
-            label: strings.attachments.library,
-            onPress: () => onPick('library'),
-          },
-          { label: strings.attachments.camera, onPress: () => onPick('camera') },
-          { label: strings.attachments.files, onPress: () => onPick('files') },
+          ...(onPick
+            ? [
+                { label: strings.attachments.library, onPress: () => onPick('library') },
+                { label: strings.attachments.camera, onPress: () => onPick('camera') },
+                { label: strings.attachments.files, onPress: () => onPick('files') },
+              ]
+            : []),
+          ...(settings ?? []).map(item => ({
+            label: `${item.label} · ${item.value}`,
+            onPress: item.onPress,
+          })),
         ]}
         cancelLabel={strings.common.cancel}
         dismissLabel={strings.a11y.closeSheet}

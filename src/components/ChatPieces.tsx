@@ -1,4 +1,4 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useEffect, useState } from 'react';
 import Animated, {
   useAnimatedStyle,
@@ -6,14 +6,18 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
-import { Terminal } from 'lucide-react-native';
+import { FileText, Terminal } from 'lucide-react-native';
 
 import { PressableHighlight } from '@/components/PressableHighlight';
 import { PressableScale } from '@/components/PressableScale';
+import { ToolCallSheet, toolStatusLine } from '@/components/ToolCallSheet';
 import { EXPERT_ICONS } from '@/components/expert-icons';
 import { IconArrowRight, IconChevronSmall, IconGlobe } from '@/components/icons';
 import { useI18n } from '@/i18n/I18nProvider';
 import type { FileSource } from '@/platform/file-opener';
+import { haptics } from '@/platform/haptics';
+import { dismissKeyboard } from '@/platform/keyboard';
+import { PRESSABLE_PLATFORM_PROPS } from '@/platform/pressable-props';
 import { RemoteImage } from '@/platform/remote-image';
 import { CODE_FONT } from '@/theme/code-font';
 import {
@@ -23,10 +27,17 @@ import {
   layout,
   motion,
   radius,
+  scaleType,
   typeScale,
   useTokens,
 } from '@/theme';
-import { reasoningText, stepIsVisible, type ProcessStep } from '@/core/chat/process-steps';
+import type { KnowledgeCitation } from '@/core/chat/knowledge-citations';
+import {
+  reasoningText,
+  stepIsVisible,
+  type ProcessStep,
+  type ToolStep,
+} from '@/core/chat/process-steps';
 
 /** One thumbnail rendered inside a user bubble (local URI or auth-gated URL). */
 export interface BubbleImage {
@@ -63,12 +74,32 @@ export function SuggestionPill({
   );
 }
 
+/**
+ * Tells a screen reader who speaks next. Draws nothing and takes no touches;
+ * it sits at the top-leading corner of its turn so it is read first.
+ */
+export function SpeakerLabel({ label, header = false }: { label: string; header?: boolean }) {
+  return (
+    <View
+      accessible
+      accessibilityLabel={label}
+      accessibilityRole={header ? 'header' : undefined}
+      pointerEvents="none"
+      style={styles.speaker}
+    />
+  );
+}
+
 /** User bubble per design: 4% overlay, tailed corner, body text; long-press to copy. */
 export function UserBubble({
   text,
   images,
   attachmentNames,
   onPressImage,
+  textScale = 1,
+  speakerLabel,
+  onLongPress,
+  longPressHint,
 }: {
   text: string;
   /** Inline image thumbnails (preferred over filename-only chips). */
@@ -77,12 +108,55 @@ export function UserBubble({
   attachmentNames?: string[];
   /** Opens a thumbnail full screen; thumbnails are plain images without it. */
   onPressImage?: (image: BubbleImage) => void;
+  /** The reader's chat text size, as a multiplier of the reading style. */
+  textScale?: number;
+  /** Who sent it ("You"), read before the message by screen readers. */
+  speakerLabel?: string;
+  /** Opens the message menu. The menu then owns the long press, so the text
+   * is not selectable in place; the menu's Select Text opens it in a sheet
+   * where any part can be selected, as in Messages. */
+  onLongPress?: () => void;
+  /** Screen-reader hint naming what the long press offers. */
+  longPressHint?: string;
 }) {
   const t = useTokens();
   const { t: strings } = useI18n();
   const hasImages = images !== undefined && images.length > 0;
+  // Read the bubble as one line ("You, …") unless it holds tappable
+  // thumbnails; grouping would hide those, so the name is read on its own.
+  const grouped = speakerLabel !== undefined && !(hasImages && onPressImage);
+  const groupLabel = grouped
+    ? [speakerLabel, ...(images ?? []).map(image => image.label), ...(attachmentNames ?? []), text]
+        .filter(part => part.length > 0)
+        .join(', ')
+    : undefined;
   return (
-    <View style={[styles.bubble, { backgroundColor: t.overlaySubtle }]}>
+    <Pressable
+      {...PRESSABLE_PLATFORM_PROPS}
+      // Without a menu the bubble stays a plain container, so each image and
+      // file name keeps its own screen-reader stop.
+      accessible={grouped || onLongPress !== undefined || undefined}
+      accessibilityLabel={groupLabel}
+      accessibilityHint={onLongPress ? longPressHint : undefined}
+      // The menu as a named action too: TalkBack's actions list and the
+      // VoiceOver rotor reach it without the press-and-hold gesture.
+      accessibilityActions={
+        onLongPress ? [{ name: 'longpress', label: strings.a11y.messageMenu }] : undefined
+      }
+      onAccessibilityAction={event => {
+        if (event.nativeEvent.actionName === 'longpress') {
+          onLongPress?.();
+        }
+      }}
+      // Claiming the touch for the long press keeps the transcript from
+      // putting the keyboard away on a tap, so the bubble does it.
+      onPress={onLongPress ? dismissKeyboard : undefined}
+      onLongPress={onLongPress}
+      delayLongPress={350}
+      testID="chat-user-bubble"
+      style={[styles.bubble, { backgroundColor: t.overlaySubtle }]}
+    >
+      {speakerLabel !== undefined && !grouped ? <SpeakerLabel label={speakerLabel} /> : null}
       {hasImages ? (
         <View style={styles.bubbleImages} testID="chat-bubble-images">
           {images.map((image, index) => {
@@ -123,11 +197,18 @@ export function UserBubble({
         </Text>
       ))}
       {text ? (
-        <Text selectable style={[styles.bubbleText, { color: t.textBody }]}>
+        <Text
+          selectable={!onLongPress}
+          style={[
+            styles.bubbleText,
+            scaleType(typeScale.reading, textScale),
+            { color: t.textBody },
+          ]}
+        >
           {text}
         </Text>
       ) : null}
-    </View>
+    </Pressable>
   );
 }
 
@@ -139,20 +220,31 @@ export function ProcessCard({
   tools,
   thinking,
   steps,
+  defaultExpanded = false,
   onToggle,
+  labelTool: _labelTool,
 }: {
   tools: number;
   thinking: number;
   /** Reasoning and tool calls of the current turn; the card expands to them. */
   steps?: ProcessStep[];
-  /** Reports the new state so the transcript can keep the body in view. */
+  /** Start open (the reader's "expand thinking" preference); a tap still folds it. */
+  defaultExpanded?: boolean;
+  /** Localized display name for a tool step; the raw name shows without it. */
+  labelTool?: (name: string) => string;
+  /** Reports the new state so the transcript can keep its reading position. */
   onToggle?: (expanded: boolean) => void;
 }) {
   const t = useTokens();
   const { t: strings } = useI18n();
   const reduceMotion = useReducedMotion();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultExpanded);
+  // The call whose details are in the sheet, by position in the trace so a
+  // live call keeps updating there; cleared once the sheet has slid away.
+  const [detailIndex, setDetailIndex] = useState<number | null>(null);
+  const [detailOpen, setDetailOpen] = useState(false);
   const trace = steps ?? [];
+  const detailStep = detailIndex === null ? undefined : trace[detailIndex];
   // No trace (history without reasoning, or a turn that only produced text):
   // the row stays a plain summary and shows no affordance it cannot honour.
   // A burst that is only whitespace has nothing to draw; the row should not
@@ -163,9 +255,11 @@ export function ProcessCard({
   // The body stays mounted after the first open so collapsing can animate, and
   // its height is driven from what the content measured — that also keeps a
   // trace that grows while streaming from jumping.
-  const [mounted, setMounted] = useState(false);
+  const [mounted, setMounted] = useState(defaultExpanded);
   const contentHeight = useSharedValue(0);
-  const progress = useSharedValue(0);
+  // Already open on mount (expand-by-default with a trace): no opening
+  // animation for every card a history load brings in.
+  const progress = useSharedValue(expanded ? 1 : 0);
 
   useEffect(() => {
     const target = expanded ? 1 : 0;
@@ -242,12 +336,16 @@ export function ProcessCard({
             {trace.map((step, index) => {
               if (step.kind === 'tool') {
                 return (
-                  <View key={`c-${index}`} style={styles.toolRow}>
-                    <Terminal size={14} color={t.textTertiary} strokeWidth={2.2} />
-                    <Text style={[styles.toolName, { color: t.textBody }]} numberOfLines={2}>
-                      {step.name}
-                    </Text>
-                  </View>
+                  <ToolRow
+                    key={`c-${index}`}
+                    step={step}
+                    testID={`process-tool-${index}`}
+                    onPress={() => {
+                      haptics.selection();
+                      setDetailIndex(index);
+                      setDetailOpen(true);
+                    }}
+                  />
                 );
               }
               const text = reasoningText(step.text);
@@ -270,6 +368,125 @@ export function ProcessCard({
           </View>
         </Animated.View>
       ) : null}
+      <ToolCallSheet
+        step={detailStep?.kind === 'tool' ? detailStep : null}
+        visible={detailOpen && detailStep?.kind === 'tool'}
+        onClose={() => setDetailOpen(false)}
+        onDismissed={() => setDetailIndex(null)}
+      />
+    </View>
+  );
+}
+
+/**
+ * One tool call in the expanded card: name, then where it stands (running,
+ * failed, or stopped). A finished call has nothing further to say. Opens
+ * the call's input and output.
+ */
+function ToolRow({
+  step,
+  testID,
+  onPress,
+}: {
+  step: ToolStep;
+  testID: string;
+  onPress: () => void;
+}) {
+  const t = useTokens();
+  const { t: strings } = useI18n();
+  const statusLine = toolStatusLine(step, strings.chat);
+  // "Done" adds nothing next to the name. The recorded duration stays off
+  // the row; running, failed and stopped still say so.
+  const trailing = step.status === 'done' ? '' : statusLine;
+  return (
+    <PressableHighlight
+      accessibilityRole="button"
+      accessibilityLabel={statusLine ? `${step.name}, ${statusLine}` : step.name}
+      accessibilityHint={strings.chat.toolDetailsHint}
+      testID={testID}
+      highlightInset="flush"
+      highlightRadius={radius.field}
+      highlightColor={t.overlaySubtle}
+      style={styles.toolRow}
+      onPress={onPress}
+    >
+      <Terminal size={14} color={t.textTertiary} strokeWidth={2.2} />
+      <Text style={[styles.toolName, { color: t.textBody }]} numberOfLines={2}>
+        {step.name}
+      </Text>
+      {trailing ? (
+        <Text
+          numberOfLines={1}
+          style={[
+            styles.toolStatus,
+            { color: step.status === 'error' ? t.danger : t.textTertiary },
+          ]}
+        >
+          {trailing}
+        </Text>
+      ) : null}
+      <IconChevronSmall width={14} height={14} color={t.textTertiary} />
+    </PressableHighlight>
+  );
+}
+
+/**
+ * Knowledge documents a reply drew on, as chips under it. A chip opens the
+ * document preview; one without a knowledge base id cannot be opened and
+ * stays inert.
+ */
+export function CitationChips({
+  citations,
+  onOpen,
+}: {
+  citations: KnowledgeCitation[];
+  onOpen: (citation: KnowledgeCitation) => void;
+}) {
+  const t = useTokens();
+  const { t: strings } = useI18n();
+  if (citations.length === 0) {
+    return null;
+  }
+  return (
+    <View style={styles.citations} testID="chat-citations">
+      <Text style={[styles.citationsLabel, { color: t.textTertiary }]}>
+        {strings.chat.citations}
+      </Text>
+      <View style={styles.citationList}>
+        {citations.map((citation, index) => (
+          <PressableScale
+            key={citation.docId}
+            accessibilityRole="button"
+            accessibilityLabel={
+              citation.kbName ? `${citation.filename}, ${citation.kbName}` : citation.filename
+            }
+            accessibilityHint={citation.kbId ? strings.chat.citationHint : undefined}
+            disabled={!citation.kbId}
+            testID={`chat-citation-${index}`}
+            // 36pt chip + 4pt slop on each side = the 44pt target; the row
+            // gap is 8pt, so neighbouring targets never overlap.
+            hitSlop={4}
+            onPress={() => {
+              onOpen(citation);
+            }}
+            style={[styles.citationChip, { backgroundColor: t.overlaySubtle }]}
+          >
+            <FileText size={14} color={t.textSecondary} strokeWidth={2.2} />
+            <Text
+              numberOfLines={1}
+              ellipsizeMode="middle"
+              style={[styles.citationName, { color: t.textBody }]}
+            >
+              {citation.filename}
+            </Text>
+            {citation.kbName ? (
+              <Text numberOfLines={1} style={[styles.citationKb, { color: t.textTertiary }]}>
+                {citation.kbName}
+              </Text>
+            ) : null}
+          </PressableScale>
+        ))}
+      </View>
     </View>
   );
 }
@@ -316,6 +533,13 @@ export function ArtifactImage({ uri, headers }: { uri: string; headers?: Record<
 }
 
 const styles = StyleSheet.create({
+  speaker: {
+    position: 'absolute',
+    top: 0,
+    start: 0,
+    width: 1,
+    height: 1,
+  },
   pill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -403,14 +627,55 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    minHeight: layout.hitTarget,
     paddingLeft: 4,
+    paddingRight: 2,
+    // The row's 44pt target eats into the card's 10pt rhythm; pull the
+    // neighbours back so the trace keeps its density.
+    marginVertical: -5,
+    borderRadius: radius.field,
+    ...continuousCorners,
   },
   toolName: {
     ...typeScale.subheadline,
-    flexShrink: 1,
+    flex: 1,
+  },
+  toolStatus: {
+    ...typeScale.footnote,
+    flexShrink: 0,
   },
   processText: {
     ...typeScale.subheadline,
+  },
+  citations: {
+    gap: 6,
+    marginTop: 4,
+  },
+  citationsLabel: {
+    ...typeScale.footnote,
+  },
+  citationList: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  citationChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    maxWidth: '100%',
+    minHeight: 36,
+    paddingHorizontal: 10,
+    borderRadius: radius.field,
+    ...continuousCorners,
+  },
+  citationName: {
+    ...typeScale.footnote,
+    flexShrink: 1,
+  },
+  citationKb: {
+    ...typeScale.footnote,
+    flexShrink: 2,
   },
   codeChip: {
     borderRadius: radius.chip,

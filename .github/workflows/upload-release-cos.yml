@@ -53,8 +53,10 @@ on:
       RELEASE_COS_ENDPOINT:
         required: true
 
+# Draft Releases are hidden from a contents:read token. This job downloads
+# assets while the Release is still a draft, so read permission is not enough.
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: upload-cos-${{ inputs.tag }}-${{ inputs.patterns }}
@@ -67,7 +69,7 @@ jobs:
     timeout-minutes: 120
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download GitHub Release assets
         env:
