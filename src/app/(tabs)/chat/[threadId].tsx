@@ -38,6 +38,7 @@ import { QueuedDrafts } from '@/components/QueuedDrafts';
 import {
   AssistantFiles,
   FileCard,
+  fileErrorMessage,
   fileSourceFor,
   type FileAccess,
   type ViewerImage,
@@ -70,6 +71,7 @@ import {
 import { chatSocketProbe } from '@/core/chat/handshake-probe';
 import { emptyProcessCounts } from '@/core/chat/process-counts';
 import {
+  chatFileFromAuthHref,
   chatFileFromFrame,
   chatFileFromUserAttachment,
   serverUrl,
@@ -99,6 +101,7 @@ import { copyText } from '@/platform/clipboard';
 import { haptics } from '@/platform/haptics';
 import { KeyboardInsetView } from '@/platform/keyboard';
 import { streamingFetch } from '@/platform/streaming-fetch';
+import { openFile } from '@/platform/file-opener';
 import { confirmOpenAppActionUrl, confirmOpenHttpUrl } from '@/platform/linking';
 import { EASE_OUT, continuousCorners, layout, motion, radius, typeScale, useTheme } from '@/theme';
 import { balanceStreamingMarkdown } from '@/utils/streaming-markdown';
@@ -434,8 +437,29 @@ export default function ThreadScreen() {
     [strings.chat.imageBlocked, tokens.textTertiary],
   );
 
+  const openingLinkFileRef = useRef(false);
   const onMarkdownLink = useCallback(
     (url: string) => {
+      // A file this server hosts needs the session token. The system browser
+      // does not have it, and a relative download path is not an http URL,
+      // so the tap used to do nothing. Open it the way a file card does.
+      const linked = fileAccess ? chatFileFromAuthHref(url, fileAccess.baseUrl) : null;
+      if (linked && fileAccess) {
+        if (openingLinkFileRef.current) {
+          return false;
+        }
+        openingLinkFileRef.current = true;
+        haptics.selection();
+        void openFile(fileSourceFor(linked, fileAccess))
+          .catch((cause: unknown) => {
+            haptics.notify('error');
+            Alert.alert(strings.chat.fileOpenFailed, fileErrorMessage(cause, strings));
+          })
+          .finally(() => {
+            openingLinkFileRef.current = false;
+          });
+        return false;
+      }
       // Device actions (call / SMS / email) confirm separately from web
       // links — the OS handler, not the browser, receives them. Exactly one
       // dialog runs per tap; both handlers return false (async alert).
@@ -452,15 +476,7 @@ export default function ThreadScreen() {
         open: strings.chat.openLinkConfirm,
       });
     },
-    [
-      strings.chat.actionLinkConfirm,
-      strings.chat.actionLinkMessage,
-      strings.chat.actionLinkTitle,
-      strings.chat.openLinkConfirm,
-      strings.chat.openLinkMessage,
-      strings.chat.openLinkTitle,
-      strings.common.cancel,
-    ],
+    [fileAccess, strings],
   );
 
   // Fresh token for the socket factory; sliding renewals land here.
