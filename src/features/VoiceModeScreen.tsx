@@ -10,8 +10,14 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import Animated, { useReducedMotion } from 'react-native-reanimated';
+import Animated, {
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { AudioLines, Ellipsis, Mic, Volume2, X } from 'lucide-react-native';
 
 import { PressableScale } from '@/components/PressableScale';
@@ -21,6 +27,7 @@ import { speakableText } from '@/core/speech/speakable-text';
 import { stopReadAloud, useReadAloud } from '@/features/read-aloud';
 import { useVoiceInput } from '@/features/useVoiceInput';
 import { useI18n } from '@/i18n/I18nProvider';
+import { GlassSurface } from '@/platform/glass';
 import { haptics } from '@/platform/haptics';
 import { continuousCorners, layout, typeScale, useTheme } from '@/theme';
 
@@ -203,6 +210,10 @@ export function VoiceModeScreen({
         ]}
         testID="voice-mode"
       >
+        <VoiceBackdrop
+          accent={tokens.accent}
+          live={phase === 'listening' || phase === 'speaking'}
+        />
         <Text
           accessibilityRole="header"
           style={[styles.title, { color: tokens.textPrimary }]}
@@ -268,9 +279,14 @@ export function VoiceModeScreen({
           }}
           style={styles.end}
         >
-          <View style={[styles.endDisc, { backgroundColor: tokens.fill }]}>
+          <GlassSurface
+            glassStyle="regular"
+            interactive
+            style={styles.endDisc}
+            fallbackStyle={{ backgroundColor: tokens.fill }}
+          >
             <X size={24} color={tokens.textPrimary} />
-          </View>
+          </GlassSurface>
           <Text style={[styles.endLabel, { color: tokens.textSecondary }]}>
             {strings.voiceMode.end}
           </Text>
@@ -280,34 +296,78 @@ export function VoiceModeScreen({
   );
 }
 
-// Rings ripple out of the orb while it listens or speaks (UI-thread CSS
-// animation); speaking ripples faster than listening.
-const ripple = {
+/**
+ * Soft accent light behind the voice stage so Liquid Glass controls have
+ * colour and luminance to refract without competing with the transcript.
+ */
+function VoiceBackdrop({ accent, live }: { accent: string; live: boolean }) {
+  const { resolvedMode } = useTheme();
+  const dark = resolvedMode === 'dark';
+  const opacity = useSharedValue(live ? 1 : 0.6);
+  const reduceMotion = useReducedMotion();
+  useEffect(() => {
+    opacity.set(withTiming(live ? 1 : 0.6, { duration: reduceMotion ? 0 : 600 }));
+  }, [live, opacity, reduceMotion]);
+  const style = useAnimatedStyle(() => ({ opacity: opacity.get() }));
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[StyleSheet.absoluteFill, style]}
+      onLayout={event => {
+        const { width, height } = event.nativeEvent.layout;
+        setSize(prev =>
+          prev.width === width && prev.height === height ? prev : { width, height },
+        );
+      }}
+    >
+      <Svg width={size.width} height={size.height}>
+        <Defs>
+          <RadialGradient id="voice-mode-glow" cx="50%" cy="62%" rx="80%" ry="46%">
+            <Stop offset="0" stopColor={accent} stopOpacity={dark ? 0.28 : 0.14} />
+            <Stop offset="0.55" stopColor={accent} stopOpacity={dark ? 0.1 : 0.05} />
+            <Stop offset="1" stopColor={accent} stopOpacity={0} />
+          </RadialGradient>
+          <LinearGradient id="voice-mode-floor" x1="0" y1="0" x2="0" y2="1">
+            <Stop offset="0.55" stopColor={accent} stopOpacity={0} />
+            <Stop offset="1" stopColor={accent} stopOpacity={dark ? 0.1 : 0.05} />
+          </LinearGradient>
+        </Defs>
+        <Rect width={size.width} height={size.height} fill="url(#voice-mode-glow)" />
+        <Rect width={size.width} height={size.height} fill="url(#voice-mode-floor)" />
+      </Svg>
+    </Animated.View>
+  );
+}
+
+// Gentle breathing scale while listening or speaking.
+const livePulse = {
   animationName: {
-    from: { transform: [{ scale: 1 }], opacity: 0.35 },
-    to: { transform: [{ scale: 1.55 }], opacity: 0 },
+    '0%': { transform: [{ scale: 1 }] },
+    '50%': { transform: [{ scale: 1.04 }] },
+    '100%': { transform: [{ scale: 1 }] },
   },
   animationIterationCount: 'infinite',
-  animationTimingFunction: 'ease-out',
+  animationTimingFunction: 'ease-in-out',
 } as const;
 
-// Thinking: the orb breathes.
-const breathe = {
+// Calm breathing while thinking.
+const thinkPulse = {
   animationName: {
-    '0%': { opacity: 1 },
-    '50%': { opacity: 0.55 },
-    '100%': { opacity: 1 },
+    '0%': { transform: [{ scale: 1 }], opacity: 1 },
+    '50%': { transform: [{ scale: 1.02 }], opacity: 0.82 },
+    '100%': { transform: [{ scale: 1 }], opacity: 1 },
   },
-  animationDuration: 1800,
+  animationDuration: 2200,
   animationIterationCount: 'infinite',
   animationTimingFunction: 'ease-in-out',
 } as const;
 
 /**
- * The state, drawn large: a soft disc at rest, a filled one with ripples
- * while listening or speaking, a breathing one while thinking. Under Reduce
- * Motion the ripples become one still ring and nothing breathes; the glyph
- * and the status line carry the state on their own.
+ * Minimalist Liquid Glass center disc: neutral glass at rest, accent-tinted
+ * with a gentle breathing scale while listening or speaking, and a calm soft
+ * pulse while thinking. Under Reduce Motion the disc stays still and its tint,
+ * glyph, and status line carry the state.
  */
 function VoiceOrb({
   phase,
@@ -323,42 +383,24 @@ function VoiceOrb({
   const { tokens } = useTheme();
   const reduceMotion = useReducedMotion();
   const { width, height } = useWindowDimensions();
-  // Large on any phone, never crowding a short landscape window.
-  const size = Math.round(Math.max(120, Math.min(200, width * 0.44, height * 0.26)));
+  // Clean, balanced circle across phones and compact landscape windows.
+  const size = Math.round(Math.max(120, Math.min(184, width * 0.42, height * 0.24)));
   const live = phase === 'listening' || phase === 'speaking';
-  const fill = live ? tokens.accent : tokens.accentSoft;
-  const glyph = live ? tokens.textInverse : tokens.accent;
+  const idle = phase === 'idle';
+  const tintColor = live ? tokens.accent : idle ? undefined : tokens.accentSoft;
+  const glyph = live ? tokens.textInverse : idle ? tokens.textPrimary : tokens.accent;
   const disc = { width: size, height: size, borderRadius: size / 2 };
-  const period = phase === 'speaking' ? 1100 : 1700;
+  const motionKey = reduceMotion ? 'still' : phase;
+  const motionStyle = reduceMotion
+    ? null
+    : live
+      ? [livePulse, { animationDuration: phase === 'speaking' ? 1600 : 2200 }]
+      : phase === 'thinking'
+        ? thinkPulse
+        : null;
 
   return (
-    <View style={[styles.orbWrap, { width: size * 1.6, height: size * 1.6 }]}>
-      {live && !reduceMotion
-        ? [0, period / 2].map(delay => (
-            <Animated.View
-              key={`${phase}-${delay}`}
-              pointerEvents="none"
-              style={[
-                styles.ring,
-                disc,
-                { backgroundColor: tokens.accent },
-                ripple,
-                { animationDuration: period, animationDelay: delay },
-              ]}
-            />
-          ))
-        : null}
-      {live && reduceMotion ? (
-        <View
-          pointerEvents="none"
-          style={[
-            styles.ring,
-            disc,
-            styles.stillRing,
-            { borderColor: tokens.accentSoft, transform: [{ scale: 1.2 }] },
-          ]}
-        />
-      ) : null}
+    <View style={[styles.orbWrap, { width: size + 24, height: size + 24 }]}>
       <PressableScale
         accessibilityRole="button"
         accessibilityLabel={label}
@@ -369,20 +411,28 @@ function VoiceOrb({
         scaleTo={0.96}
         style={[disc, continuousCorners]}
       >
-        <Animated.View
-          key={phase === 'thinking' && !reduceMotion ? 'breathing' : 'still'}
-          style={[
-            styles.orb,
-            disc,
-            { backgroundColor: fill },
-            phase === 'thinking' && !reduceMotion ? breathe : null,
-          ]}
-        >
-          {phase === 'idle' ? <Mic size={size * 0.3} color={glyph} /> : null}
-          {phase === 'listening' ? <AudioLines size={size * 0.3} color={glyph} /> : null}
-          {phase === 'transcribing' ? <ActivityIndicator size="large" color={glyph} /> : null}
-          {phase === 'thinking' ? <Ellipsis size={size * 0.3} color={glyph} /> : null}
-          {phase === 'speaking' ? <Volume2 size={size * 0.3} color={glyph} /> : null}
+        <Animated.View key={motionKey} style={[disc, motionStyle]}>
+          <GlassSurface
+            glassStyle="regular"
+            interactive={!disabled}
+            tintColor={tintColor}
+            style={[styles.orb, disc, continuousCorners]}
+            fallbackStyle={
+              idle
+                ? {
+                    backgroundColor: tokens.surface,
+                    borderColor: tokens.borderSubtle,
+                    borderWidth: StyleSheet.hairlineWidth,
+                  }
+                : { backgroundColor: live ? tokens.accent : tokens.accentSoft }
+            }
+          >
+            {phase === 'idle' ? <Mic size={size * 0.28} color={glyph} /> : null}
+            {phase === 'listening' ? <AudioLines size={size * 0.28} color={glyph} /> : null}
+            {phase === 'transcribing' ? <ActivityIndicator size="large" color={glyph} /> : null}
+            {phase === 'thinking' ? <Ellipsis size={size * 0.28} color={glyph} /> : null}
+            {phase === 'speaking' ? <Volume2 size={size * 0.28} color={glyph} /> : null}
+          </GlassSurface>
         </Animated.View>
       </PressableScale>
     </View>
@@ -415,8 +465,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: layout.screenMargin,
   },
   orbWrap: { alignItems: 'center', justifyContent: 'center' },
-  ring: { position: 'absolute' },
-  stillRing: { borderWidth: 6 },
   orb: { alignItems: 'center', justifyContent: 'center' },
   status: { ...typeScale.headline, textAlign: 'center' },
   notice: { ...typeScale.footnote, textAlign: 'center' },

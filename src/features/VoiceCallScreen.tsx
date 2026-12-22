@@ -16,15 +16,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, {
-  Circle,
-  Defs,
-  LinearGradient,
-  Path,
-  RadialGradient,
-  Rect,
-  Stop,
-} from 'react-native-svg';
+import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
 import {
   Airplay,
   Bluetooth,
@@ -71,6 +63,7 @@ import { VoiceAvatar } from '@/features/voice-call-avatar';
 import { useVoiceCallSettings } from '@/features/voice-call-settings-context';
 import { useI18n } from '@/i18n/I18nProvider';
 import type { Dict } from '@/i18n/strings';
+import { GlassGroup, GlassSurface } from '@/platform/glass';
 import { openAppSettings } from '@/platform/linking';
 import { callAudio } from '@/platform/voice-call-audio';
 import { continuousCorners, layout, radius, typeScale, useTheme, useTokens } from '@/theme';
@@ -335,7 +328,10 @@ export function VoiceCallScreen({ expert, thread, onClose, onOpenSettings }: Voi
   );
 
   const controls = (
-    <View style={[styles.controls, { paddingBottom: Math.max(insets.bottom, 12) }]}>
+    <GlassGroup
+      spacing={16}
+      style={[styles.controls, { paddingBottom: Math.max(insets.bottom, 12) }]}
+    >
       {!ending ? (
         <>
           <CallControl
@@ -361,11 +357,15 @@ export function VoiceCallScreen({ expert, thread, onClose, onOpenSettings }: Voi
             style={styles.controlColumn}
             testID="call-hang-up"
           >
-            <View
-              style={[styles.hangUp, { backgroundColor: t.callHangUp, shadowColor: t.callHangUp }]}
+            <GlassSurface
+              glassStyle="regular"
+              interactive
+              tintColor={t.callHangUp}
+              style={styles.hangUp}
+              fallbackStyle={{ backgroundColor: t.callHangUp, shadowColor: t.callHangUp }}
             >
               <Phone size={32} color={t.callHangUpGlyph} style={styles.hangUpGlyph} />
-            </View>
+            </GlassSurface>
             <Text style={[styles.controlLabel, { color: t.textSecondary }]} numberOfLines={1}>
               {strings.call.hangUp}
             </Text>
@@ -377,13 +377,20 @@ export function VoiceCallScreen({ expert, thread, onClose, onOpenSettings }: Voi
           accessibilityRole="button"
           accessibilityLabel={strings.common.close}
           onPress={close}
-          style={[styles.closeButton, { backgroundColor: t.textPrimary }]}
           testID="call-close"
         >
-          <Text style={[styles.closeLabel, { color: t.bg }]}>{strings.common.close}</Text>
+          <GlassSurface
+            glassStyle="regular"
+            interactive
+            tintColor={t.textPrimary}
+            style={styles.closeButton}
+            fallbackStyle={{ backgroundColor: t.textPrimary }}
+          >
+            <Text style={[styles.closeLabel, { color: t.bg }]}>{strings.common.close}</Text>
+          </GlassSurface>
         </PressableScale>
       )}
-    </View>
+    </GlassGroup>
   );
 
   return (
@@ -536,17 +543,7 @@ function Backdrop({ accent, live }: { accent: string; live: boolean }) {
   );
 }
 
-// Rings leaving the portrait (dialing, and the expert's voice).
-const ripple = {
-  animationName: {
-    from: { transform: [{ scale: 1.02 }], opacity: 0.6 },
-    to: { transform: [{ scale: 1.6 }], opacity: 0 },
-  },
-  animationIterationCount: 'infinite',
-  animationTimingFunction: 'ease-out',
-} as const;
-
-// Listening: the halo breathes.
+// Gentle halo breath while dialing, listening, or thinking.
 const breathe = {
   animationName: {
     '0%': { transform: [{ scale: 1 }] },
@@ -558,33 +555,10 @@ const breathe = {
   animationTimingFunction: 'ease-in-out',
 } as const;
 
-// Thinking: two arcs turning around the portrait.
-const spin = {
-  animationName: {
-    from: { transform: [{ rotate: '0deg' }] },
-    to: { transform: [{ rotate: '360deg' }] },
-  },
-  animationDuration: 1960,
-  animationIterationCount: 'infinite',
-  animationTimingFunction: 'linear',
-} as const;
-
-// The burst when the call connects.
-const burst = {
-  animationName: {
-    from: { transform: [{ scale: 1 }], opacity: 0.8 },
-    to: { transform: [{ scale: 1.7 }], opacity: 0 },
-  },
-  animationDuration: 800,
-  animationTimingFunction: 'ease-out',
-  animationFillMode: 'forwards',
-} as const;
-
 /**
- * The portrait and its ring: pulses while dialing, breathes while listening,
- * swells with the user's voice, turns while thinking and ripples while the
- * expert speaks. Under Reduce Motion the ring is still and only its size
- * and the status line carry the state.
+ * Minimalist portrait disc with a single soft halo that breathes calmly while
+ * dialing, listening, or thinking and swells subtly with voice level. Under
+ * Reduce Motion the halo stays still and the status line carries the state.
  */
 function CallOrb({
   call,
@@ -611,40 +585,42 @@ function CallOrb({
   const reduceMotion = useReducedMotion();
   const level = reduceMotion ? 0 : call.level;
   const live = call.phase === 'live';
+  const dialing = call.phase === 'connecting' || call.phase === 'reconnecting';
   const quiet =
     live &&
     (call.audioInterrupted ||
       (call.muted && call.state !== 'bot_speaking' && call.state !== 'thinking'));
-  const box = Math.round(size * 1.9);
+  const box = Math.round(size * 1.36);
 
   const interrupted = call.interrupted;
 
   const halo =
-    !live || quiet
+    quiet || call.phase === 'ended'
       ? 0
-      : call.state === 'user_speaking'
-        ? 1.08 + 0.32 * level
-        : call.state === 'bot_speaking'
-          ? 1.06 + 0.16 * level
-          : call.state === 'listening'
-            ? 1.07 + 0.12 * level
-            : 1.04;
-  const haloOpacity =
-    call.state === 'user_speaking'
-      ? 0.16 + 0.18 * level
+      : dialing
+        ? 1.08
+        : call.state === 'user_speaking'
+          ? 1.06 + 0.14 * level
+          : call.state === 'bot_speaking'
+            ? 1.06 + 0.1 * level
+            : call.state === 'listening'
+              ? 1.06 + 0.06 * level
+              : 1.05;
+  const haloOpacity = dialing
+    ? 0.12
+    : call.state === 'user_speaking'
+      ? 0.14 + 0.1 * level
       : call.state === 'bot_speaking'
-        ? 0.18 + 0.22 * level
-        : call.state === 'listening'
-          ? 0.12
-          : 0.08;
+        ? 0.15 + 0.12 * level
+        : 0.1;
   const portraitScale = !live
     ? call.phase === 'ended'
       ? 0.96
-      : 0.92
+      : 0.94
     : interrupted
       ? 0.94
       : call.state === 'bot_speaking'
-        ? 1 + level * 0.05
+        ? 1 + level * 0.03
         : call.state === 'user_speaking'
           ? 1 + level * 0.02
           : 1;
@@ -652,22 +628,21 @@ function CallOrb({
   const haloScale = useSharedValue(halo);
   const portrait = useSharedValue(portraitScale);
   useEffect(() => {
-    haloScale.set(withTiming(halo, { duration: reduceMotion ? 0 : 120 }));
+    haloScale.set(withTiming(halo, { duration: reduceMotion ? 0 : 140 }));
   }, [halo, haloScale, reduceMotion]);
   useEffect(() => {
-    portrait.set(withTiming(portraitScale, { duration: reduceMotion ? 0 : 200 }));
+    portrait.set(withTiming(portraitScale, { duration: reduceMotion ? 0 : 180 }));
   }, [portraitScale, portrait, reduceMotion]);
   const haloStyle = useAnimatedStyle(() => ({ transform: [{ scale: haloScale.get() }] }));
   const portraitStyle = useAnimatedStyle(() => ({ transform: [{ scale: portrait.get() }] }));
 
   const disc = { width: size, height: size, borderRadius: size / 2 };
-  const dialing = call.phase === 'connecting' || call.phase === 'reconnecting';
-  const rippling =
+  const breathing =
     !reduceMotion &&
-    ((dialing && !call.ending) || (live && !quiet && call.state === 'bot_speaking'));
-  const period = dialing ? 1800 : 1200;
+    !quiet &&
+    ((dialing && !call.ending) ||
+      (live && (call.state === 'listening' || call.state === 'thinking')));
   const badge = Math.round(size * 0.3);
-  const arc = size * 1.12;
 
   return (
     <PressableScale
@@ -683,100 +658,36 @@ function CallOrb({
       style={[styles.orb, { width: box, height: box }]}
       testID="call-character"
     >
-      {rippling
-        ? [0, period / 3, (period * 2) / 3].map(delay => (
-            <Animated.View
-              key={`${dialing ? 'dial' : 'talk'}-${delay}`}
-              pointerEvents="none"
-              style={[
-                styles.layer,
-                disc,
-                { borderWidth: 2, borderColor: accent },
-                ripple,
-                { animationDuration: period, animationDelay: delay },
-              ]}
-            />
-          ))
-        : null}
-      {dialing && reduceMotion ? (
-        <View
-          pointerEvents="none"
-          style={[
-            styles.layer,
-            disc,
-            { borderWidth: 2, borderColor: accent, opacity: 0.4, transform: [{ scale: 1.12 }] },
-          ]}
-        />
-      ) : null}
       {halo > 0 ? (
         <Animated.View pointerEvents="none" style={[styles.layer, disc, haloStyle]}>
           <Animated.View
-            key={call.state === 'listening' && !reduceMotion ? 'breathing' : 'still'}
+            key={breathing ? 'breathing' : 'still'}
             style={[
               styles.fill,
               {
                 borderRadius: size / 2,
                 backgroundColor: accent,
                 opacity: haloOpacity,
-                borderWidth:
-                  call.state === 'thinking'
-                    ? 0
-                    : 2 + 3 * (call.state === 'user_speaking' ? level : 0),
-                borderColor: accent,
               },
-              call.state === 'listening' && !reduceMotion ? breathe : null,
+              breathing ? breathe : null,
             ]}
           />
-        </Animated.View>
-      ) : null}
-      {live && !quiet && call.state === 'thinking' ? (
-        <Animated.View
-          pointerEvents="none"
-          style={[styles.layer, { width: arc, height: arc }, reduceMotion ? null : spin]}
-        >
-          <Svg width={arc} height={arc} viewBox="0 0 100 100">
-            <Path
-              d="M 50 2 A 48 48 0 0 1 98 50"
-              stroke={accent}
-              strokeWidth={4}
-              strokeLinecap="round"
-              fill="none"
-            />
-            <Path
-              d="M 50 98 A 48 48 0 0 1 2 50"
-              stroke={accent}
-              strokeOpacity={0.4}
-              strokeWidth={4}
-              strokeLinecap="round"
-              fill="none"
-            />
-          </Svg>
         </Animated.View>
       ) : null}
       {quiet || call.phase === 'ended' ? (
         <View
           pointerEvents="none"
-          style={[styles.layer, { width: size * 1.08, height: size * 1.08 }]}
-        >
-          <Svg width={size * 1.08} height={size * 1.08} viewBox="0 0 100 100">
-            <Circle
-              cx={50}
-              cy={50}
-              r={48}
-              stroke={quiet ? t.textTertiary : accent}
-              strokeOpacity={quiet ? 0.6 : 0.3}
-              strokeWidth={2}
-              strokeDasharray={quiet ? '4 6' : undefined}
-              fill="none"
-            />
-          </Svg>
-        </View>
-      ) : null}
-      {call.connectedCount > 0 && !reduceMotion ? (
-        <Animated.View
-          key={`burst-${call.connectedCount}`}
-          pointerEvents="none"
-          style={[styles.layer, disc, { borderWidth: 4, borderColor: accent, opacity: 0 }, burst]}
+          style={[
+            styles.layer,
+            {
+              width: size * 1.08,
+              height: size * 1.08,
+              borderRadius: (size * 1.08) / 2,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: quiet ? t.borderStrong : accent,
+              opacity: quiet ? 0.7 : 0.4,
+            },
+          ]}
         />
       ) : null}
       <Animated.View style={[disc, portraitStyle, { opacity: live ? 1 : 0.8 }]}>
@@ -805,16 +716,15 @@ function CallOrb({
         </View>
       </Animated.View>
       {interrupted ? (
-        <View
-          style={[
-            styles.interrupted,
-            { backgroundColor: t.surfaceRaised, top: box / 2 - size * 0.78 },
-          ]}
+        <GlassSurface
+          glassStyle="regular"
+          style={[styles.interrupted, { top: 0 }]}
+          fallbackStyle={{ backgroundColor: t.surfaceRaised }}
           testID="call-interrupted"
         >
           <Hand size={14} color={t.textPrimary} />
           <Text style={[styles.interruptedText, { color: t.textPrimary }]}>{interruptedLabel}</Text>
-        </View>
+        </GlassSurface>
       ) : null}
     </PressableScale>
   );
@@ -833,15 +743,18 @@ function CallBanner({
   const background = tone === 'info' ? t.fill : tone === 'warning' ? t.callWarning : t.callAlert;
   const ink = tone === 'info' ? t.textPrimary : t.callBannerInk;
   return (
-    <View
+    <GlassSurface
+      glassStyle="regular"
+      tintColor={tone === 'info' ? undefined : background}
       accessible
       accessibilityLiveRegion="polite"
       accessibilityLabel={text}
-      style={[styles.banner, { backgroundColor: background }]}
+      style={styles.banner}
+      fallbackStyle={{ backgroundColor: background }}
     >
       <Icon size={15} color={ink} />
       <Text style={[styles.bannerText, { color: ink }]}>{text}</Text>
-    </View>
+    </GlassSurface>
   );
 }
 
@@ -881,9 +794,15 @@ function CallControl({
       style={[styles.controlColumn, disabled ? styles.disabled : null]}
       testID={testID}
     >
-      <View style={[styles.control, { backgroundColor: on ? t.textPrimary : t.fill }]}>
+      <GlassSurface
+        glassStyle="regular"
+        interactive={!disabled}
+        tintColor={on ? t.textPrimary : undefined}
+        style={styles.control}
+        fallbackStyle={{ backgroundColor: on ? t.textPrimary : t.fill }}
+      >
         {children}
-      </View>
+      </GlassSurface>
       <Text style={[styles.controlLabel, { color: t.textSecondary }]} numberOfLines={1}>
         {label}
       </Text>
@@ -951,10 +870,12 @@ function RoundIconButton({
       disabled={disabled}
       onPress={onPress}
       scaleTo={0.9}
-      style={[styles.iconButton, disabled ? styles.disabled : null]}
+      style={disabled ? styles.disabled : null}
       testID={testID}
     >
-      {children}
+      <GlassSurface glassStyle="regular" interactive={!disabled} style={styles.iconButton}>
+        {children}
+      </GlassSurface>
     </PressableScale>
   );
 }
@@ -982,8 +903,10 @@ function CaptionsPanel({
   const lines = expanded ? call.captions : call.captions.slice(-2);
 
   return (
-    <View
-      style={[styles.captions, { backgroundColor: t.surface, borderColor: t.borderSubtle }]}
+    <GlassSurface
+      glassStyle="regular"
+      style={styles.captions}
+      fallbackStyle={{ backgroundColor: t.surface, borderColor: t.borderSubtle }}
       testID="call-captions"
     >
       <PressableHighlight
@@ -1051,7 +974,7 @@ function CaptionsPanel({
           ))}
         </ScrollView>
       )}
-    </View>
+    </GlassSurface>
   );
 }
 
@@ -1095,8 +1018,10 @@ function TaskChip({
       <CircleStop size={18} color={t.textSecondary} />
     );
   return (
-    <View
-      style={[styles.task, { backgroundColor: t.surface }, answered ? styles.disabled : null]}
+    <GlassSurface
+      glassStyle="regular"
+      style={[styles.task, answered ? styles.disabled : null]}
+      fallbackStyle={{ backgroundColor: t.surface }}
       testID="call-task"
     >
       <View style={styles.taskRow}>
@@ -1134,7 +1059,7 @@ function TaskChip({
           />
         </View>
       ) : null}
-    </View>
+    </GlassSurface>
   );
 }
 
@@ -1184,7 +1109,12 @@ function EndPanel({
   if (ending.error !== null && ending.reason !== 'hangup') {
     const code = ending.error;
     return (
-      <View style={[styles.endCard, { backgroundColor: t.surface }]} testID="call-end-error">
+      <GlassSurface
+        glassStyle="regular"
+        style={styles.endCard}
+        fallbackStyle={{ backgroundColor: t.surface }}
+        testID="call-end-error"
+      >
         <View style={styles.endRow}>
           <TriangleAlert size={18} color={t.callAlert} />
           <Text style={[styles.endText, { color: t.textPrimary }]}>
@@ -1211,7 +1141,7 @@ function EndPanel({
             testID="call-open-mic-settings"
           />
         ) : null}
-      </View>
+      </GlassSurface>
     );
   }
   return (
@@ -1261,6 +1191,7 @@ const styles = StyleSheet.create({
   iconButton: {
     width: layout.hitTarget,
     height: layout.hitTarget,
+    borderRadius: layout.hitTarget / 2,
     alignItems: 'center',
     justifyContent: 'center',
   },
