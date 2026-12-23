@@ -20,6 +20,9 @@ jobs:
     name: Lint, typecheck, test
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # Post-release main → develop sync PRs carry main's already-tested tree and
+    # are auto-merged by the bot before checks finish. See sync-main-to-develop.
+    if: ${{ !startsWith(github.head_ref, 'chore/sync-develop-after-') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7

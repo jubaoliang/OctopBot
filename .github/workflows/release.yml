@@ -1,12 +1,17 @@
-# Release: a `v*` tag is the publish button.
-# Tag push → gates → create Draft Release → Android APK, iOS IPA (signed if Apple
-# secrets are set, else unsigned fallback), and HarmonyOS HAP (unsigned unless
-# signing secrets are set) in parallel → finalize notes →
-# upload to COS at octopbot/release/<version>/ → promote Draft to Published.
+# Release: a `v*` tag on main is the publish button.
+# Tag push → gates (tag matches version, commit is on main) → create Draft
+# Release → Android APK, iOS IPA (signed if Apple secrets are set, else
+# unsigned fallback), and HarmonyOS HAP (unsigned unless signing secrets are
+# set) in parallel → finalize notes → upload to COS at
+# octopbot/release/<version>/ → promote Draft to Published → sync main into
+# develop.
 # After the Release is published, a `sign-<tag>` tag is created so BlueKing
 # (GitHub "Create Branch Or Tag" trigger) can start the KeyStore signing job.
 # The tag is created with SIGN_TRIGGER_PAT: events from GITHUB_TOKEN do not
 # trigger further GitHub Actions workflows.
+# Auto Tag On Release Merge may create the v* tag with GITHUB_TOKEN and then
+# dispatch this workflow (token-authored tag pushes do not retrigger push
+# workflows).
 #
 # Android signing secrets (required):
 #   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
@@ -39,9 +44,13 @@ name: Release
 on:
   push:
     tags: ['v*']
+  # Allow Auto Tag On Release Merge to cascade after a GITHUB_TOKEN tag push
+  # (token-authored pushes do not retrigger push workflows).
+  workflow_dispatch:
 
 permissions:
   contents: write # create / update the GitHub Release
+  actions: write # dispatch Sync Main Into Develop after publish
 
 env:
   # gh release * runs in jobs that never check out the repo (create-draft,
@@ -66,9 +75,12 @@ jobs:
     name: Tag matches version, gates pass
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    if: startsWith(github.ref, 'refs/tags/v')
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -92,6 +104,15 @@ jobs:
           echo "tag=$tag app.json=$app package.json=$pkg"
           if [ "$tag" != "$app" ] || [ "$tag" != "$pkg" ]; then
             echo "::error::tag $GITHUB_REF_NAME does not match app.json ($app) and package.json ($pkg)"
+            exit 1
+          fi
+
+      - name: Production tag is on main
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::production tags must be on main (commit $GITHUB_SHA is not contained in origin/main)"
             exit 1
           fi
 
@@ -257,3 +278,18 @@ jobs:
             --method POST \
             -f ref="refs/tags/${sign_tag}" \
             -f sha="$sha"
+
+  # Dispatch failure must fail this workflow so a missed sync is visible.
+  sync-develop:
+    name: Trigger sync main into develop
+    needs: publish-release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch Sync Main Into Develop
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh workflow run sync-main-to-develop.yml \
+            --repo "${{ github.repository }}" \
+            --ref main \
+            -f version="${{ github.ref_name }}"

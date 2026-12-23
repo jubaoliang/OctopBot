@@ -83,7 +83,7 @@ pnpm run ios        # or: pnpm run android — first run compiles the native pro
 
 ## 📦 Release builds
 
-Store releases are built by [`.github/workflows/release.yml`](.github/workflows/release.yml) on a `v*` tag: Gradle compiles a signed Android APK, attaches it to the GitHub Release, then uploads it to COS at `octopbot/release/<version>/`. No Expo account is needed. The four `ANDROID_KEYSTORE_*` repo secrets carry the signing credentials, and the five `RELEASE_COS_*` secrets (same names as the Octop server repo) carry the bucket — never commit keystores, passwords, or COS keys. iOS is not built yet; it needs an Apple Developer account. Before any Play upload, verify the artifact is **not** debug-signed:
+`main` is the production branch; day-to-day work lands on `develop` (see [`CONTRIBUTING.md`](CONTRIBUTING.md)). Store releases are built by [`.github/workflows/release.yml`](.github/workflows/release.yml) on a `v*` tag **on `main`**: Gradle compiles a signed Android APK, attaches it to the GitHub Release, then uploads it to COS at `octopbot/release/<version>/`. No Expo account is needed. The four `ANDROID_KEYSTORE_*` repo secrets carry the signing credentials, and the five `RELEASE_COS_*` secrets (same names as the Octop server repo) carry the bucket — never commit keystores, passwords, or COS keys. iOS is not built yet; it needs an Apple Developer account. Before any Play upload, verify the artifact is **not** debug-signed:
 
 ```bash
 apksigner verify --print-certs path/to/app.apk

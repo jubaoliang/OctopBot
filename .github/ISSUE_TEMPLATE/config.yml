@@ -4,5 +4,5 @@ contact_links:
     url: https://github.com/jubaoliang/OctopBot/security/policy
     about: Report security vulnerabilities privately (do not open a public issue)
   - name: Documentation
-    url: https://github.com/jubaoliang/OctopBot/tree/develop/docs
+    url: https://github.com/jubaoliang/OctopBot/tree/main/docs
     about: Read local dev, API contract, and architecture guides
