@@ -22,6 +22,7 @@ Official mobile client for [TencentCloud/Octop](https://github.com/TencentCloud/
 - Scripts: `pnpm start` / `pnpm run ios` / `pnpm run android` / `pnpm run web`, `pnpm run lint` (oxlint), `pnpm run fmt` / `fmt:check` (oxfmt), `pnpm run typecheck`, `pnpm test` (vitest), `pnpm run knip`, `pnpm run architecture:check`, `pnpm run verify:pre-push`, `pnpm run licenses` (regenerate Acknowledgements), `pnpm run check:version` (package.json ↔ app.json), `pnpm run reset-project` (template helper — never run casually). Package manager is pnpm ≥ 10 (`packageManager` in `package.json` pins it; `pnpm-lock.yaml` is the only lockfile).
 - Import aliases (tsconfig paths): `@/*` → `src/*`, `@/assets/*` → `assets/*`. Use them; no deep relative imports.
 - Contributor onboarding: [`CONTRIBUTING.md`](CONTRIBUTING.md).
+- **Branching:** `main` is production (default branch; only `release/*` / `hotfix/*` merges; production `v*` tags live on `main`). `develop` is daily integration and the base for feature PRs. Never bulk-merge `develop` → `main`. Details: [`CONTRIBUTING.md`](CONTRIBUTING.md).
 - **Marketing version:** `app.json` → `expo.version` is the source of truth; `package.json` `version` must match (CI: `pnpm run check:version`). Native build numbers are injected by the release workflow (`versionCode = VERSION_CODE_BASE + github.run_number`), never hand-edited or written into `app.json`; Settings shows them via `src/platform/app-version.ts`.
 
 ## Design source of truth
@@ -74,6 +75,27 @@ The contract is pinned in `docs/api-contract.md` (Octop **1.0.3b4**, upstream `d
 - **Charts are drawn with `react-native-svg`, not a chart library**: geometry (scales, ticks, bar rects) is pure TypeScript in `src/utils/bar-chart.ts` with tests, and `src/components/BarChart.tsx` only draws it. ECharts and Swift Charts were considered and rejected (look, and iOS-only respectively). New chart types follow the same split.
 - Unit tests (Vitest) for parsers/formatters/API clients; E2E via Maestro — see the Testing section. Features are not done until their E2E flow passes.
 - **Commits follow Conventional Commits**, enforced by the commit-msg hook (commitlint + `@commitlint/config-conventional`). Author interactive commits with `pnpm run commit` (commitizen); `pre-commit` runs lint-staged (oxlint --fix + oxfmt on staged files); `pre-push` runs `pnpm run verify:pre-push` (lint, fmt, architecture, typecheck, test, knip). Hooks are installed by husky via the `prepare` script — they self-heal on every `pnpm install`.
+- **Branching & release** (same as Octop):
+
+```
+feature/* ──PR──► develop ──► release/x.y.z ──PR──► main ──tag v*──► publish
+hotfix/* ──PR──► main (+ tag) and ──PR──► develop
+```
+
+| Branch          | Role                                                                                                                      |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `main`          | Production source of truth; **default branch**; only release / hotfix merges; **only `v*` tags on `main` are production** |
+| `develop`       | Daily integration; **base for feature PRs**                                                                               |
+| `release/x.y.z` | Temporary freeze (version bump); **delete after ship**                                                                    |
+
+- Never push `develop` directly onto `main` — ship via `release/*` → `main` (or hotfix → `main`) only. Do **not** bulk-merge `develop` → `main`.
+- Merge `release/*` → `main` with a **merge commit** (not squash) so `main` stays reconcilable with `develop`.
+- Release sequence: cut `release/*` from latest `develop` → PR into `main` → **tag `v*` on main tip only after merge** → delete `release/*` → Actions syncs `main` → `develop` (`sync-main-to-develop.yml`; opens `chore/sync-develop-after-*` on conflict / branch protection).
+- Keep **`main` an ancestor of `develop`** after every release. Do not use legacy `head=main` → `develop` sync PRs.
+- Do **not** push a production tag from a release/feature branch before it is on `main`.
+- Hotfix: branch from `main`, PR to `main` (and tag if shipping), then PR into `develop`.
+- Day-to-day feature work: branch from `develop`, open PR **into `develop`** (not `main`).
+- Human detail: `CONTRIBUTING.md`. Agent publish flow: `.agents/skills/publish`.
 - **Acknowledgements stay in sync with production dependencies.** The in-app Acknowledgments screen (`src/features/LicensesScreen.tsx`) reads `src/legal/licenses.json`. After any add / remove / upgrade under `dependencies` (or any package that ships in the release binary), run `pnpm run licenses` and commit the regenerated file in the same change. DevDependencies are excluded unless they are somehow bundled. Never hand-edit the JSON to invent rows; the generator strips personal metadata on purpose. The screen renders a **prose article** — the stack described by role (`GROUPS`, filtered against the generated data so removed dependencies drop out of the prose) plus license-family counts — with one expandable full text per license **family**, not a row per package. Article copy lives in `strings.licensesArticle` (zh + en); keep new prose there, never inline.
 
 ## Testing

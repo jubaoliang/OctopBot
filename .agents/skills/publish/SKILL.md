@@ -1,22 +1,22 @@
 ---
 name: publish
 description: >-
-  发版 OctopBot 移动客户端（单分支 + chore PR + Actions 构建）：从 develop 切 chore/release-x.y.z，升级 app.json 与
-  package.json 版本、过质量门，开一个 chore 的 PR 合回 develop，合入后在 develop tip 打 v* tag 并推送，
+  发版 OctopBot 移动客户端（与 Octop 相同的 main/develop 模型）：从 develop 切 release/x.y.z，升级
+  app.json 与 package.json 版本、过质量门，开 PR 合入 main（merge commit），在 main tip 打 v* tag，
   由 .github/workflows/release.yml 建草稿 Release，并行打 APK、IPA、HAP，写完说明后上传到 COS
-  octopbot/release/<version>/，再发布草稿（提交商店仅在用户明确要求时）。
+  octopbot/release/<version>/，再发布草稿，最后把 main 同步回 develop（提交商店仅在用户明确要求时）。
   在用户说「发版」「发布」「release」「bump version」「切版本」「打个 tag」「上传构建」时使用。
 disable-model-invocation: true
 ---
 
 # Publish / 发版
 
-`develop` 既是集成分支也是发版分支——没有 `main`，也不切长命 release 分支。
-版本改动走 **chore 分支 + PR 合回 develop**；合入后 tag 打在 `develop` tip。构建只走 `.github/workflows/release.yml`：Gradle 打 Android APK，`ios-build.yml` 打 IPA，`scripts/build-harmony-hap.sh` 打 HAP。不用 EAS，也不需要 Expo 账号。
+分支模型与 Octop 仓一致：`develop` 日常集成，`main` 是生产真源。版本改动走临时分支 **`release/A.B.C`**，PR 合入 **`main`（merge commit，禁止 squash）**；合入后 tag 打在 **`main` tip**。禁止把 `develop` 整支合进 `main`。构建只走 `.github/workflows/release.yml`：Gradle 打 Android APK，`ios-build.yml` 打 IPA，`scripts/build-harmony-hap.sh` 打 HAP。不用 EAS，也不需要 Expo 账号。发版后 Actions 把 `main` 同步回 `develop`。
 
 ```
-chore/release-A.B.C ──PR(squash)──▶ develop ──tag vA.B.C──▶ Release
+release/A.B.C ──PR(merge commit)──▶ main ──tag vA.B.C──▶ Release
   verify → draft → APK ∥ IPA ∥ HAP → notes → COS octopbot/release/A.B.C/ → publish
+  → sync main into develop
 ```
 
 **开始时宣告：** "正在使用 publish 技能发布版本 {VERSION}。"
@@ -32,9 +32,10 @@ chore/release-A.B.C ──PR(squash)──▶ develop ──tag vA.B.C──▶ 
 | `VERSION_GUARD`          | `pnpm run check:version`        | CI 门：两个版本号必须相等                                    |
 | `TAG_PREFIX`             | `v`                             | 生成 `v1.0.0-alpha.2` 风格标签                               |
 | `REMOTE`                 | `origin`                        | Git 远程仓库名                                               |
-| `BRANCH`                 | `develop`                       | 唯一的集成分支，也是发版分支（PR 的目标、tag 的落点）        |
-| `WORK_BRANCH_PREFIX`     | `chore/release-`                | 版本 PR 用的短命分支，命名沿用仓库 `chore/...` 习惯          |
-| `MERGE_METHOD`           | `squash`                        | 与仓库既有 PR 一致：squash 后 develop 只多一条 release 提交  |
+| `BRANCH`                 | `develop`                       | 日常集成分支；发版从这里切 `release/*`                       |
+| `MAIN_BRANCH`            | `main`                          | 生产真源；release / hotfix PR 的目标；`v*` tag 的落点         |
+| `WORK_BRANCH_PREFIX`     | `release/`                      | 临时发版分支，命名与 Octop 仓一致                            |
+| `MERGE_METHOD`           | `merge`                         | release → main 必须 merge commit，squash 会丢掉与 develop 的共同祖先 |
 | `WORKFLOW_FILE`          | `.github/workflows/release.yml` | tag 推上去后由它构建 APK / IPA / HAP 并发布；技能不本地打包  |
 | `WORKFLOW_NAME`          | `Release`                       | `gh run list --workflow Release` 用的名字                    |
 | `VERSION_CODE_BASE`      | `0`                             | versionCode = 基数 + `github.run_number`，定义在 release.yml |
@@ -92,6 +93,7 @@ done
    git rev-parse --abbrev-ref HEAD
    ```
    不是 → 中止："发版从 develop 起，先 `git checkout develop`。"
+   同时确认远端已有 `{MAIN_BRANCH}`：`git rev-parse {REMOTE}/{MAIN_BRANCH}`。没有 → 中止："先建立 main（从当前 develop tip 推出），再发版。"
 3. 同步远程并判断历史关系：
    ```bash
    git fetch {REMOTE} --tags --prune
@@ -131,7 +133,7 @@ done
    gh workflow view {WORKFLOW_NAME} >/dev/null 2>&1 || echo "MISSING {WORKFLOW_FILE}"
    ```
 
-   上面第一段任一 `MISSING` → 中止。Android 签名 secret 用生成 keystore 的命令补上（只需做一次）；`RELEASE_COS_*` 与 Octop 主仓同名，把那五个值设到本仓库。workflow 未注册 → 先把 `{WORKFLOW_FILE}` 合进 `develop`。
+   上面第一段任一 `MISSING` → 中止。Android 签名 secret 用生成 keystore 的命令补上（只需做一次）；`RELEASE_COS_*` 与 Octop 主仓同名，把那五个值设到本仓库。workflow 未注册 → 先把 `{WORKFLOW_FILE}` 经 `release/*` 合进 `{MAIN_BRANCH}`。
 
    iOS：四个 `IOS_CERTIFICATE_BASE64` / `IOS_CERTIFICATE_PASSWORD` / `IOS_PROVISIONING_PROFILE_BASE64` / `IOS_TEAM_ID` 都在 → 签名 IPA `octopbot-A.B.C-ios.ipa`；缺任一 → unsigned `octopbot-A.B.C-ios-unsigned.ipa`。`IOS_EXPORT_METHOD` 缺省为 `ad-hoc`，不参与这个判断。
 
@@ -143,7 +145,7 @@ done
 当前版本 (app.json @ develop):  X.Y.Z
 目标版本:                        A.B.C
 上次发布 tag:                    vX.Y.Z (YYYY-MM-DD)
-发版分支:                        chore/release-A.B.C → PR → develop（squash）
+发版分支:                        release/A.B.C → PR → main（merge commit）
 本地未推提交:                     N 条（会随本次一起推，逐条列出标题）
 Android 签名:                    四个 secret 齐全
 iOS:                             签名 IPA / unsigned IPA（按上面四个 secret）
@@ -154,7 +156,7 @@ Harmony:                         签名 HAP / unsigned HAP（按 HARMONY_SIGNING
 
 展示确认块后直接进入步骤 2。不要提问，不要等 `y`。预检失败仍中止。
 
-### 步骤 2 — 切出 chore 分支
+### 步骤 2 — 切出 release 分支
 
 ```bash
 git checkout -b {WORK_BRANCH_PREFIX}{version} {REMOTE}/{BRANCH}
@@ -218,7 +220,7 @@ pnpm test --ci --coverage=false
 
 E2E 不跑，也不要问。最终汇报写明「本次未跑 E2E」。
 
-### 步骤 5 — 提交、推送、开 chore PR
+### 步骤 5 — 提交、推送、开 release PR
 
 1. 提交（本 PR 只应包含版本与许可清单改动）：
    ```bash
@@ -232,10 +234,10 @@ E2E 不跑，也不要问。最终汇报写明「本次未跑 E2E」。
    git push -u {REMOTE} {WORK_BRANCH_PREFIX}{version}
    ```
    失败即中止，给出手动命令，不要强推。
-3. 开 PR（目标就是 `{BRANCH}`）：
+3. 开 PR（目标是 `{MAIN_BRANCH}`，不是 `{BRANCH}`）：
    ```bash
    gh pr create \
-     --base {BRANCH} \
+     --base {MAIN_BRANCH} \
      --head {WORK_BRANCH_PREFIX}{version} \
      --title "chore(release): {version}" \
      --body "$(cat <<'EOF'
@@ -251,8 +253,8 @@ E2E 不跑，也不要问。最终汇报写明「本次未跑 E2E」。
 
 ## 合并后
 
-- [ ] 在 develop tip 打 `v{version}` tag
-- [ ] Release workflow：草稿 Release → APK、IPA、HAP → 说明 → COS `octopbot/release/{version}/` → 发布草稿
+- [ ] 在 main tip 打 `v{version}` tag（或等 Auto Tag On Release Merge）
+- [ ] Release workflow：草稿 Release → APK、IPA、HAP → 说明 → COS `octopbot/release/{version}/` → 发布草稿 → sync main 到 develop
 - [ ] 装完在 Me → Settings → About 确认显示 `{version} (versionCode)`
       EOF
       )"
@@ -266,31 +268,33 @@ E2E 不跑，也不要问。最终汇报写明「本次未跑 E2E」。
    ```
    `Lint, typecheck, test` 必须 pass；失败 → **中止**，不要合也不要在红的树上打 tag。标题以 `chore(release)` 开头的 PR 还会编 Android、iOS、Harmony，其中任一步失败同样中止。
 
-### 步骤 6 — 合入 develop（squash）
+### 步骤 6 — 合入 main（merge commit）
 
-1. 合入需要用户确认——这是唯一会改动 `develop` 的动作：
+1. 合入需要用户确认——这是唯一会改动 `main` 的动作：
    ```
-   PR #{number} 的 CI 已绿。用 squash 合入 develop？[y/N]
+   PR #{number} 的 CI 已绿。用 merge commit 合入 main？[y/N]
    ```
    未确认则停下，告知 PR 链接与"确认后我再合、再打 tag"。
-2. 合入：
+2. 合入（禁止 squash / rebase）：
    ```bash
-   gh pr merge {number} --squash --subject "chore(release): {version}"
+   gh pr merge {number} --merge
    ```
    - 不用 `--delete-branch` 顺手删远端分支的默认行为前先确认；删分支在步骤 9 做。
    - 若被分支保护拦住 → 中止，让用户手动合，不要绕过保护。
 3. 同步本地并确认落点：
    ```bash
-   git checkout {BRANCH}
-   git pull --ff-only {REMOTE} {BRANCH}
+   git checkout {MAIN_BRANCH}
+   git pull --ff-only {REMOTE} {MAIN_BRANCH}
    git log --oneline -1
    ```
 
-### 步骤 7 — 在 develop tip 打 tag
+### 步骤 7 — 在 main tip 打 tag
+
+合并 `release/*` / `hotfix/*` 进 `main` 后，`auto-tag-on-release.yml` 会打 tag 并 dispatch Release。若 tag 已由 Actions 创建，跳到步骤 8。否则：
 
 1. 确认 HEAD 与远端一致：
    ```bash
-   git rev-parse HEAD {REMOTE}/{BRANCH}
+   git rev-parse HEAD {REMOTE}/{MAIN_BRANCH}
    ```
    不等 → 中止，先同步。
 2. 打 tag 前校验版本（硬门）：
@@ -298,7 +302,7 @@ E2E 不跑，也不要问。最终汇报写明「本次未跑 E2E」。
    git show HEAD:app.json | grep -E '^\s*"version"'
    git show HEAD:package.json | grep -E '^\s*"version"'
    ```
-   任一处 != `A.B.C` → **中止**，不打 tag（大概率 squash 前的分支不是基于最新 develop）。
+   任一处 != `A.B.C` → **中止**，不打 tag（大概率合入前的分支不是基于最新 develop）。
 3. 创建并推送 annotated tag：
    ```bash
    git tag -a {TAG_PREFIX}{version} HEAD -m "{TAG_PREFIX}{version}"
@@ -381,16 +385,16 @@ E2E 不跑，也不要问。最终汇报写明「本次未跑 E2E」。
 
 ### 步骤 9 — 收尾汇报
 
-1. 删除 chore 分支（PR 已合，可安全删）：
+1. 删除 release 分支（PR 已合，可安全删）：
    ```bash
    git branch -D {WORK_BRANCH_PREFIX}{version}
    git push {REMOTE} --delete {WORK_BRANCH_PREFIX}{version}
    ```
    失败仅警告（非致命），给出手动命令。
-2. 留在 `{BRANCH}`（步骤 6 已切回），汇报：
+2. 确认 `main` 已是 `develop` 的祖先（Release 成功后 `sync-main-to-develop.yml` 会做；冲突时会开 `chore/sync-develop-after-*` PR）。切回 `{BRANCH}`，汇报：
 
-- 版本 `X.Y.Z → A.B.C`、PR 链接、squash 后的 commit、tag、GitHub Release 链接（`isDraft` 为 false）、三个 COS 公开地址（APK、IPA、HAP）
-- Release workflow 的 run 链接、上面九个 job 的结论、三个附件的文件名（IPA / HAP 是否带 `-unsigned`）、Android `versionCode`
+- 版本 `X.Y.Z → A.B.C`、PR 链接、merge commit、tag、GitHub Release 链接（`isDraft` 为 false）、三个 COS 公开地址（APK、IPA、HAP）、main → develop 同步结果
+- Release workflow 的 run 链接、各 job 的结论（含 sync main into develop）、三个附件的文件名（IPA / HAP 是否带 `-unsigned`）、Android `versionCode`
 - "装完去 `Me → Settings → About` 确认显示 `{version} ({versionCode})`"
 - 未做的项（E2E / 商店提交）明确列出，不要默认它们做过
 
@@ -399,6 +403,7 @@ E2E 不跑，也不要问。最终汇报写明「本次未跑 E2E」。
 | 场景                                                   | 行为                                                                                                                                         |
 | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | 当前不在 `develop`                                     | 中止，提示切分支                                                                                                                             |
+| 远端没有 `main`                                        | 中止：先从 develop tip 建立 main，再发版                                                                                                     |
 | 本地落后                                               | `git pull --ff-only` 后重判                                                                                                                  |
 | 本地与远端分叉（squash 造成的假分叉最常见）            | 中止：先解决分叉，不要在分叉点发版                                                                                                           |
 | 本地领先（有未推提交）                                 | 允许，但确认块里必须公示这些提交                                                                                                             |
@@ -410,10 +415,11 @@ E2E 不跑，也不要问。最终汇报写明「本次未跑 E2E」。
 | `check:version` / lint / typecheck / test 失败         | 中止（尚未提交）                                                                                                                             |
 | Maestro 失败                                           | 中止（尚未提交）                                                                                                                             |
 | 推送 chore 分支失败                                    | 中止并给出手动命令，禁止强推                                                                                                                 |
-| PR 目标分支被错写成别的分支                            | 中止，重建 PR（必须 base `develop`）                                                                                                         |
+| PR 目标分支被错写成别的分支                            | 中止，重建 PR（必须 base `main`）                                                                                                            |
 | PR 的 CI 红                                            | 中止：不合入、不打 tag                                                                                                                       |
-| 分支保护拦住 squash merge                              | 中止，让用户手动合，不绕过保护                                                                                                               |
-| 合入后 develop tip 版本号不是目标版本                  | 中止：不打 tag，先排查 squash 前的基线                                                                                                       |
+| 分支保护拦住 merge                                     | 中止，让用户手动合，不绕过保护                                                                                                               |
+| 合入后 main tip 版本号不是目标版本                     | 中止：不打 tag，先排查合入前的基线                                                                                                           |
+| 生产 tag 不在 main 上                                  | Release verify 失败：把 tag 打在 main tip，不要打在 release / develop 上                                                                     |
 | tag 已存在                                             | 中止并给删除指令                                                                                                                             |
 | `ANDROID_KEYSTORE_*` secret 缺失或密码错               | 中止（步骤 1 的前置检查），补齐后重来                                                                                                        |
 | iOS 四个签名 secret 不全                               | 不中止。确认块写明 unsigned IPA；不要把它说成签名包                                                                                          |
@@ -432,7 +438,9 @@ E2E 不跑，也不要问。最终汇报写明「本次未跑 E2E」。
 
 **绝不：**
 
-- 直接 `git commit` 到 `develop` 改版本号——版本改动必须走 chore 分支 + PR
+- 直接 `git commit` 到 `develop` 或 `main` 改版本号——版本改动必须走 `release/*` 分支 + PR
+- 把 `develop` 整支 merge / 直推到 `main`
+- 用 squash 或 rebase 把 `release/*` 合入 `main`
 - 在版本号未升到目标值的 commit 上打 tag
 - 手改 Android `versionCode`、iOS build number、Harmony version code，或在 `app.json` 里写死它们、引入 `runtimeVersion` / OTA channel
 - 把 keystore、密码、COS 密钥或它们的值提交进仓库、写进 workflow 文件或日志
@@ -444,14 +452,14 @@ E2E 不跑，也不要问。最终汇报写明「本次未跑 E2E」。
 - 分发 debug 签名 APK、仍是草稿的 Release，或把 `-unsigned` 的 IPA / HAP 说成商店签名包；也不分发本地 `prebuild` 出来的包
 - 跳过步骤 1 的预检、步骤 6 的合入确认
 - 任何步骤失败后继续往下（分支清理与 workflow 失败处理除外）
-- 在 `develop` 之外的 commit 上打发版 tag
+- 在 `main` 之外的 commit 上打发版 tag
 
 **始终：**
 
-- 版本 PR 的 base 是 `{BRANCH}`、head 是 `{WORK_BRANCH_PREFIX}{version}`，标题 `chore(release): {version}`，squash 合入
+- 版本 PR 的 base 是 `{MAIN_BRANCH}`、head 是 `{WORK_BRANCH_PREFIX}{version}`，标题 `chore(release): {version}`，merge commit 合入
 - 一次提交里同时升级 `app.json` 和 `package.json` 的版本号，`check:version` 必过（`pnpm-lock.yaml` 不记录根版本，不用动）
 - 依赖有变动就重建 `src/legal/licenses.json`
-- 合入后先复核 `develop` tip 的版本号，再打 tag，再等 workflow
+- 合入后先复核 `main` tip 的版本号，再打 tag，再等 workflow，再确认 main 已同步回 develop
 - Android `versionCode`、iOS build number、Harmony version code 都交给 workflow 注入；发完删掉 chore 分支
 - 汇报如实写明 run 结论、`isDraft`、三个附件（含 IPA / HAP 是否 `-unsigned`）、COS 公开地址，以及省略项（E2E / 商店提交）
 
@@ -462,6 +470,6 @@ E2E 不跑，也不要问。最终汇报写明「本次未跑 E2E」。
 ```yaml
 # 示例
 # VERSION_CODE_BASE: 100     # 换仓库 / 重建 workflow 后，抬高基数避免 versionCode 回退
-# MERGE_METHOD: merge        # 若想保留分支历史，改成 merge commit
-# WORK_BRANCH_PREFIX: chore/release-
+# MERGE_METHOD: merge        # release → main 必须保持 merge commit
+# WORK_BRANCH_PREFIX: release/
 ```

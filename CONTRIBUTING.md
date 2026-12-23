@@ -27,9 +27,33 @@ Native modules (speech, audio, image picker, glass, …) require a **dev client 
 
 For iOS local build/dev workflow, see [`docs/ios-local-dev.md`](docs/ios-local-dev.md). For Android local build/dev workflow, see [`docs/android-local-dev.md`](docs/android-local-dev.md). For HarmonyOS local + remote build/hot-reload workflow, see [`docs/harmony-local-dev.md`](docs/harmony-local-dev.md).
 
+## Branching
+
+Same model as [Octop](https://github.com/TencentCloud/Octop/blob/main/CONTRIBUTING.md):
+
+| Branch          | Role                                                                            |
+| --------------- | ------------------------------------------------------------------------------- |
+| `main`          | Production source of truth; GitHub default branch; only release / hotfix merges |
+| `develop`       | Daily integration; **open feature PRs against `develop`**                       |
+| `release/x.y.z` | Temporary release snapshot; deleted after the version ships                     |
+| `hotfix/*`      | Emergency fix from `main`; merge to `main` and back to `develop`                |
+
+```
+feature/* ──PR──► develop ──► release/x.y.z ──PR──► main ──tag v*──► publish
+hotfix/* ──PR──► main (+ tag) and ──PR──► develop
+```
+
+**Rules:**
+
+- Never push `develop` directly to `main` — ship only via `release/x.y.z` → `main` (or hotfix → `main`). Do **not** open `develop` → `main` bulk merges; they fork history and break post-release sync.
+- Merge `release/x.y.z` → `main` with a **merge commit** (not squash). Squash drops shared ancestry with `develop`.
+- Production `v*` tags are created **on `main` after** the release PR merges — not on the release branch before merge.
+- After a release, `main` must stay an **ancestor** of `develop`. GitHub Actions runs `sync-main-to-develop.yml` (merge first; on conflict, a `chore/sync-develop-after-*` PR). Do not open legacy `head=main` → `develop` PRs.
+- Day-to-day feature work: branch from `develop`, open the PR **into `develop`** (not `main`).
+
 ## Workflow
 
-1. One logical change per branch / PR.
+1. One logical change per branch / PR. Feature and fix PRs target **`develop`**.
 2. Keep route files in `src/app/` thin; put screens and helpers in `src/features/`.
 3. Pure TypeScript in `src/core/` — no `react-native` imports.
 4. UI strings go through i18n (`zh` + `en`); no hardcoded copy.
@@ -63,7 +87,14 @@ Before a store-facing release:
 2. Run `pnpm run check:version` (also a CI gate).
 3. Confirm Settings → About → Version shows the new marketing number after a rebuild.
 
-The full release path (version bump on a `chore/release-x.y.z` branch → PR squashed into `develop` → `v*` tag on the `develop` tip → [`.github/workflows/release.yml`](.github/workflows/release.yml) builds a signed Android APK with Gradle and attaches it to the GitHub Release) is scripted in [`.agents/skills/publish/SKILL.md`](.agents/skills/publish/SKILL.md) — invoke it with `/publish <version>`. `develop` is the release branch; there is no separate `main`. iOS is not built: that needs an Apple Developer account.
+The full release path is scripted in [`.agents/skills/publish/SKILL.md`](.agents/skills/publish/SKILL.md) — invoke it with `/publish <version>`:
+
+1. Cut `release/x.y.z` from latest `develop` (version bump on that branch).
+2. Open PR: `release/x.y.z` → `main` and merge with a **merge commit** when green.
+3. Tag `v<version>` on **main tip** and push — [`.github/workflows/release.yml`](.github/workflows/release.yml) builds the APK / IPA / HAP, publishes the GitHub Release, and uploads to COS. Merging the release PR can also auto-tag via [`.github/workflows/auto-tag-on-release.yml`](.github/workflows/auto-tag-on-release.yml).
+4. Delete `release/x.y.z`; Actions syncs `main` → `develop` (or opens `chore/sync-develop-after-*` if merge conflicts / branch protection).
+
+Hotfix: branch from `main` → PR into `main` (tag if shipping a patch) → PR into `develop`.
 
 Do not add `runtimeVersion` / OTA channels until `expo-updates` is intentionally enabled.
 
